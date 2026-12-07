@@ -1,4 +1,4 @@
-# Patchbay 0.4.0: real Dante network test
+# Patchbay 0.4.1: real Dante network test
 
 The Dante control code has so far only been tested against simulated devices and synthetic packets.
 This test checks it against real hardware, step by step, from safest to riskiest.
@@ -8,7 +8,7 @@ Write down how the devices are patched first (a screenshot of Dante Controller i
 
 ## Before you start
 
-1. Install `Patchbay_0.4.0_x64-setup.exe`.
+1. Install `Patchbay_0.4.1_x64-setup.exe`.
 2. Connect the PC to the Dante network (primary network port). Dante Controller can stay open alongside it.
 3. Start Patchbay. If Windows Firewall asks, choose **Allow** for private networks. Without that, discovery and control replies are blocked.
 4. A fresh install starts in **read-only mode** (orange READ-ONLY badge in the toolbar). Patchbay will only watch the network until you turn that off.

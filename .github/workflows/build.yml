@@ -114,6 +114,9 @@ jobs:
         with: { targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android" }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri, key: android }
+      # The Android Gradle build calls `npm run tauri ...`: provide the CLI locally (not saved to package.json)
+      - name: Tauri CLI for Gradle
+        run: npm install --no-save ${{ env.TAURI_CLI }}
       - name: Generate Android project
         working-directory: src-tauri
         run: npx --yes ${{ env.TAURI_CLI }} android init --ci

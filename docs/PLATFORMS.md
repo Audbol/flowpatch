@@ -88,6 +88,7 @@ npx @tauri-apps/cli@2 build
 Android (needs Android SDK + NDK, Java 17):
 
 ```sh
+npm install --no-save @tauri-apps/cli@2      # the Gradle build runs `npm run tauri`
 cd src-tauri
 npx @tauri-apps/cli@2 android init --ci
 bash ../scripts/android-prepare.sh      # multicast lock + network permissions
