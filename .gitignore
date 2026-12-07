@@ -1,0 +1,13 @@
+# build output (installers are published as GitHub Releases)
+dist/
+target/
+src-tauri/target/
+src-tauri/gen/
+node_modules/
+
+# machine-specific
+src-tauri/.cargo/config.toml
+.claude/
+*.log
+.DS_Store
+Thumbs.db

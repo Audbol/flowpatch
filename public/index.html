@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Patchbay — Dante routing designer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="toolbar">
+  <div class="brand"><svg viewBox="0 0 24 24" width="20" height="20"><rect x="2" y="5" width="7" height="14" rx="1.5"/><rect x="15" y="5" width="7" height="14" rx="1.5"/><path d="M9 9h2.5c1.5 0 1.5 6 3 6H15M9 15h2.5c1.5 0 1.5-6 3-6H15" fill="none"/></svg>Patchbay</div>
+  <div class="tb-group">
+    <button data-cmd="new" title="New design">New</button>
+    <button data-cmd="open" title="Open design (Ctrl+O)">Open…</button>
+    <button data-cmd="save" title="Save design (Ctrl+S)">Save</button>
+  </div>
+  <div class="tb-group">
+    <button data-cmd="undo" title="Undo (Ctrl+Z)">↶</button>
+    <button data-cmd="redo" title="Redo (Ctrl+Y)">↷</button>
+  </div>
+  <div class="seg" id="mode-seg" title="Live: every wire is sent to the network immediately. Offline: edit freely, then Send.">
+    <button data-mode="live">● Live</button><button data-mode="offline">Offline design</button>
+  </div>
+  <div class="tb-group" id="offline-tools">
+    <button data-cmd="send" class="primary" title="Compare design with the network and apply differences">Send to network <span class="badge" id="diff-badge">0</span></button>
+    <button data-cmd="retrieve" title="Replace design routing with what is on the network now">Retrieve</button>
+  </div>
+  <div class="spacer"></div>
+  <div class="seg" id="view-seg"><button data-view="canvas">Canvas</button><button data-view="matrix">Matrix</button></div>
+  <div class="tb-group canvas-only">
+    <button data-cmd="zoom-out" title="Zoom out">−</button>
+    <button data-cmd="fit" id="zoom-label" title="Zoom to fit">100%</button>
+    <button data-cmd="zoom-in" title="Zoom in">+</button>
+    <button data-cmd="arrange" title="Arrange devices by signal flow">Arrange</button>
+    <button data-cmd="more" title="Copy/paste, align, pages, export and print">More ▾</button>
+  </div>
+  <button data-cmd="refresh" title="Re-scan the network">⟳ Scan</button>
+  <button data-cmd="settings" class="native-only" title="Network interface, Dante and simulator settings">⚙ Network</button>
+  <span class="conn ro" id="ro-badge" hidden title="Read-only mode: Patchbay will not change routing or names. Change it in Network settings.">READ-ONLY</span>
+  <button class="conn clock muted" id="clock-chip" title="Dante clock leader">Clock: —</button>
+  <span class="conn" id="conn">connecting…</span>
+</header>
+
+<main>
+  <aside class="left">
+    <section>
+      <h3>Network devices <span id="dev-count"></span></h3>
+      <input id="dev-search" class="search" placeholder="Search devices…">
+      <ul id="dev-list" class="dev-list"></ul>
+      <button class="wide" data-cmd="place-all">Place all on canvas</button>
+    </section>
+    <section>
+      <h3>Routing snapshots</h3>
+      <ul id="snap-list" class="dev-list snap-list"></ul>
+      <button class="wide" data-cmd="save-snapshot" title="Store the current routing so it can be recalled later">Save snapshot…</button>
+    </section>
+    <section>
+      <h3>Annotations</h3>
+      <ul class="dev-list">
+        <li draggable="true" data-annot="text"><span class="ico">T</span>Text label</li>
+        <li draggable="true" data-annot="group"><span class="ico">▭</span>Group box</li>
+      </ul>
+    </section>
+    <section class="help">
+      <h3>How to</h3>
+      <p><b>Drag</b> an output node ▪ (right edge) onto an input node (left edge) to route.</p>
+      <p><b>Shift-click</b> nodes to pick a range, then drag one of them to wire many channels at once.</p>
+      <p><b>Wheel</b> zooms, <b>Space+drag</b> or middle-drag pans. <b>Del</b> removes wires/objects.</p>
+      <p>Right-click anything for more.</p>
+    </section>
+  </aside>
+
+  <section class="center">
+    <svg id="canvas" class="canvas"></svg>
+    <div id="matrix" class="matrix-host" hidden></div>
+    <div id="page-tabs" class="page-tabs canvas-only"></div>
+    <div id="empty-hint" class="empty-hint" hidden>
+      <h2>Empty design</h2>
+      <p>Drag devices from the left onto the canvas, or</p>
+      <button data-cmd="place-all" class="primary">Place all devices</button>
+    </div>
+  </section>
+
+  <aside class="right">
+    <h3>Properties</h3>
+    <div id="props"></div>
+  </aside>
+</main>
+
+<footer>
+  <div class="statusbar"><span id="status-sel"></span><span id="status-hint"></span><span class="spacer"></span><span id="status-mode"></span><button class="link" id="log-toggle">Event log ▴</button></div>
+  <div id="log" class="log" hidden></div>
+</footer>
+
+<div id="menu" class="menu" hidden></div>
+<div id="modal" class="modal" hidden></div>
+<div id="toasts" class="toasts"></div>
+<div id="print-host" class="print-host"></div>
+<input type="file" id="file-input" accept=".json,.pbd" hidden>
+<script src="tauri-bridge.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

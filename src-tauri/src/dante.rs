@@ -1,0 +1,488 @@
+//! Live Dante network driver: mDNS discovery + ARC control over UDP.
+//! Every control packet and discovery record is captured in `Diag` for diagnostics export,
+//! and each device keeps request/reply/timeout counters.
+
+use crate::driver::{Diag, Driver, Log, Notify};
+use crate::mdns::{self, RData, Record};
+use crate::model::{default_name, now_ms, ClockLeader, Device, DeviceDiag, RxCh, TxCh};
+use crate::ptp;
+use crate::protocol as p;
+use std::collections::{BTreeMap, HashMap};
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const SERVICES: [&str; 4] = ["_netaudio-arc._udp.local", "_netaudio-chan._udp.local", "_netaudio-cmc._udp.local", "_netaudio-dbc._udp.local"];
+const ARC: &str = "_netaudio-arc._udp.local";
+const OFFLINE_AFTER: Duration = Duration::from_secs(45);
+
+struct Dev {
+    name: String,
+    ip: Ipv4Addr,
+    port: u16,
+    host: Option<String>,
+    txt: BTreeMap<String, String>,
+    online: bool,
+    last_seen: Instant,
+    error: Option<String>,
+    counts: Option<(u16, u16)>,
+    tx: Vec<TxCh>,
+    rx: Vec<RxCh>,
+    polling: bool,
+}
+
+#[derive(Default)]
+struct Stats {
+    d: DeviceDiag,
+    rtt_total_ms: f64,
+}
+
+struct Inner {
+    devs: Mutex<HashMap<String, Dev>>,
+    hosts: Mutex<HashMap<String, Ipv4Addr>>,
+    stats: Mutex<HashMap<Ipv4Addr, Stats>>,
+    sock: UdpSocket,
+    pending: Mutex<HashMap<u16, mpsc::Sender<Vec<u8>>>>,
+    seq: AtomicU16,
+    ifaces: Vec<(String, Ipv4Addr)>,
+    stop: Arc<AtomicBool>,
+    clock: Arc<ptp::Tracker>,
+    clock_ok: AtomicBool,
+    notify: Notify,
+    log: Log,
+    diag: Arc<Diag>,
+}
+
+pub struct DanteDriver {
+    inner: Arc<Inner>,
+}
+
+impl DanteDriver {
+    pub fn start(iface: Option<String>, notify: Notify, log: Log, diag: Arc<Diag>) -> std::io::Result<Self> {
+        let sock = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
+        sock.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let ifaces = mdns::ipv4_ifaces(iface.as_deref());
+        let seed = (now_ms() & 0xffff) as u16;
+        let inner = Arc::new(Inner {
+            devs: Mutex::new(HashMap::new()),
+            hosts: Mutex::new(HashMap::new()),
+            stats: Mutex::new(HashMap::new()),
+            sock,
+            pending: Mutex::new(HashMap::new()),
+            seq: AtomicU16::new(seed),
+            ifaces,
+            stop: Arc::new(AtomicBool::new(false)),
+            clock: Arc::new(ptp::Tracker::default()),
+            clock_ok: AtomicBool::new(false),
+            notify,
+            log,
+            diag,
+        });
+        if inner.ifaces.is_empty() {
+            (inner.log)("warn", format!("No IPv4 network interface matches {:?}", iface));
+        } else {
+            let list: Vec<String> = inner.ifaces.iter().map(|(n, ip)| format!("{n} ({ip})")).collect();
+            (inner.log)("info", format!("Dante discovery on {}", list.join(", ")));
+        }
+
+        // Passive PTP: who is clock leader / follower. Listen only, never send.
+        match ptp::start(&inner.ifaces, inner.clock.clone(), inner.stop.clone(), inner.notify.clone()) {
+            Ok(()) => { inner.clock_ok.store(true, Ordering::Relaxed); (inner.log)("info", "Listening for Dante clock (PTP) on 224.0.1.129".into()); }
+            Err(e) => (inner.log)("warn", format!("Cannot listen for clock (PTP) messages: {e}. Leader/follower roles will not be shown.")),
+        }
+
+        // ARC reply dispatcher
+        let i = inner.clone();
+        thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while !i.stop.load(Ordering::Relaxed) {
+                if let Ok((n, from)) = i.sock.recv_from(&mut buf) {
+                    let b = buf[..n].to_vec();
+                    i.diag.push("arc-rx", from.to_string(), p::op_name(p::op_of(&b)).into(), &b);
+                    if let Some(seq) = p::seq_of(&b) {
+                        if let Some(tx) = i.pending.lock().unwrap().remove(&seq) { let _ = tx.send(b); }
+                    }
+                }
+            }
+        });
+
+        // mDNS: one sender (unicast replies) + optional shared 5353 listener (multicast replies)
+        let sender = Arc::new(mdns::sender()?);
+        spawn_mdns_reader(inner.clone(), sender.clone());
+        match mdns::listener(&inner.ifaces) {
+            Ok(l) => spawn_mdns_reader(inner.clone(), Arc::new(l)),
+            Err(e) => (inner.log)("warn", format!("mDNS port 5353 unavailable ({e}); using unicast replies only")),
+        }
+        let i = inner.clone();
+        thread::spawn(move || {
+            let q = mdns::build_query(&SERVICES);
+            let mut n = 0u32;
+            while !i.stop.load(Ordering::Relaxed) {
+                mdns::send_query(&sender, &i.ifaces, &q);
+                i.diag.note("mdns-query", "224.0.0.251:5353".into(), SERVICES.join(" "));
+                n += 1;
+                thread::sleep(Duration::from_secs(if n < 3 { 2 } else { 15 }));
+            }
+        });
+
+        // polling + ageing
+        let i = inner.clone();
+        thread::spawn(move || {
+            let mut tick = 0u32;
+            while !i.stop.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_secs(4));
+                tick += 1;
+                let full = tick % 8 == 0;
+                let names: Vec<String> = i.devs.lock().unwrap().values().filter(|d| d.online).map(|d| d.name.clone()).collect();
+                for n in names { poll(&i, &n, full); }
+                age_out(&i);
+            }
+        });
+        Ok(Self { inner })
+    }
+}
+
+impl Drop for DanteDriver {
+    fn drop(&mut self) { self.inner.stop.store(true, Ordering::Relaxed); }
+}
+
+fn spawn_mdns_reader(i: Arc<Inner>, s: Arc<UdpSocket>) {
+    thread::spawn(move || {
+        let mut buf = [0u8; 9000];
+        while !i.stop.load(Ordering::Relaxed) {
+            if let Ok((n, from)) = s.recv_from(&mut buf) {
+                let ip = match from.ip() { std::net::IpAddr::V4(v) => v, _ => continue };
+                if let Some(recs) = mdns::parse(&buf[..n]) {
+                    for r in recs { on_record(&i, r, ip); }
+                }
+            }
+        }
+    });
+}
+
+/// "Device._netaudio-arc._udp.local" -> "Device"; channel records "01@Device._netaudio-chan..." -> "Device".
+fn instance_name(fqdn: &str) -> String {
+    let lower = fqdn.to_ascii_lowercase();
+    let inst = match lower.find("._netaudio-") { Some(p) => &fqdn[..p], None => fqdn };
+    match inst.rfind('@') { Some(p) => inst[p + 1..].to_string(), None => inst.to_string() }
+}
+
+fn on_record(i: &Arc<Inner>, r: Record, from: Ipv4Addr) {
+    let lname = r.name.to_ascii_lowercase();
+    if lname.contains("_netaudio-") || matches!(r.data, RData::A(_)) {
+        i.diag.note("mdns", from.to_string(), format!("{} {:?}", r.name, r.data));
+    }
+    match r.data {
+        RData::A(ip) => {
+            i.hosts.lock().unwrap().insert(lname, ip);
+            resolve_hosts(i);
+        }
+        RData::Ptr(target) if lname == ARC => { ensure(i, &instance_name(&target), from); }
+        RData::Srv { port, target } if lname.ends_with(ARC) => {
+            let name = instance_name(&r.name);
+            ensure(i, &name, from);
+            if let Some(d) = i.devs.lock().unwrap().get_mut(&name) { d.port = port; d.host = Some(target.to_ascii_lowercase()); }
+            resolve_hosts(i);
+        }
+        RData::Txt(kv) if lname.contains("._netaudio-") => {
+            let name = instance_name(&r.name);
+            if lname.ends_with(ARC) { ensure(i, &name, from); }
+            let mut changed = false;
+            if let Some(d) = i.devs.lock().unwrap().get_mut(&name) {
+                for (k, v) in kv {
+                    if d.txt.get(&k) != Some(&v) { d.txt.insert(k, v); changed = true; }
+                }
+                d.last_seen = Instant::now();
+            }
+            if changed { (i.notify)(); }
+        }
+        _ if lname.contains("_netaudio-") => {
+            for d in i.devs.lock().unwrap().values_mut() { if d.ip == from { d.last_seen = Instant::now(); } }
+        }
+        _ => {}
+    }
+}
+
+fn ensure(i: &Arc<Inner>, name: &str, ip: Ipv4Addr) {
+    let mut devs = i.devs.lock().unwrap();
+    match devs.get_mut(name) {
+        Some(d) => {
+            d.last_seen = Instant::now();
+            if !d.online { d.online = true; drop(devs); (i.notify)(); }
+        }
+        None => {
+            devs.insert(name.to_string(), Dev {
+                name: name.to_string(), ip, port: 4440, host: None, txt: BTreeMap::new(), online: true, last_seen: Instant::now(),
+                error: None, counts: None, tx: vec![], rx: vec![], polling: false,
+            });
+            drop(devs);
+            (i.log)("info", format!("Discovered {name} @ {ip}"));
+            (i.notify)();
+            let i2 = i.clone();
+            let n = name.to_string();
+            thread::spawn(move || { thread::sleep(Duration::from_millis(200)); poll(&i2, &n, true); });
+        }
+    }
+}
+
+fn resolve_hosts(i: &Arc<Inner>) {
+    let hosts = i.hosts.lock().unwrap().clone();
+    let mut changed = false;
+    for d in i.devs.lock().unwrap().values_mut() {
+        if let Some(ip) = d.host.as_ref().and_then(|h| hosts.get(h)) {
+            if *ip != d.ip { d.ip = *ip; changed = true; }
+        }
+    }
+    if changed { (i.notify)(); }
+}
+
+fn age_out(i: &Arc<Inner>) {
+    let mut went = vec![];
+    for d in i.devs.lock().unwrap().values_mut() {
+        if d.online && d.last_seen.elapsed() > OFFLINE_AFTER { d.online = false; went.push(d.name.clone()); }
+    }
+    for n in &went { (i.log)("warn", format!("{n} went offline")); }
+    if !went.is_empty() { (i.notify)(); }
+}
+
+/// Send one ARC request and wait for the reply with the same sequence id (3 attempts, 800 ms each).
+fn request(i: &Inner, addr: SocketAddrV4, build: &dyn Fn(u16) -> Vec<u8>) -> Result<Vec<u8>, String> {
+    for _ in 0..3 {
+        let seq = i.seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let pkt = build(seq);
+        let (tx, rx) = mpsc::channel();
+        i.pending.lock().unwrap().insert(seq, tx);
+        i.diag.push("arc-tx", addr.to_string(), p::op_name(p::op_of(&pkt)).into(), &pkt);
+        i.stats.lock().unwrap().entry(*addr.ip()).or_default().d.requests += 1;
+        let sent = Instant::now();
+        if let Err(e) = i.sock.send_to(&pkt, addr) {
+            i.pending.lock().unwrap().remove(&seq);
+            let mut st = i.stats.lock().unwrap();
+            let s = st.entry(*addr.ip()).or_default();
+            s.d.errors += 1;
+            s.d.last_error = Some(e.to_string());
+            return Err(e.to_string());
+        }
+        match rx.recv_timeout(Duration::from_millis(800)) {
+            Ok(b) => {
+                let mut st = i.stats.lock().unwrap();
+                let s = st.entry(*addr.ip()).or_default();
+                s.d.replies += 1;
+                s.d.last_result = Some(p::result_of(&b));
+                s.d.last_reply_ms = Some(now_ms());
+                s.rtt_total_ms += sent.elapsed().as_secs_f64() * 1000.0;
+                s.d.avg_rtt_ms = Some(s.rtt_total_ms / s.d.replies as f64);
+                return Ok(b);
+            }
+            Err(_) => {
+                i.pending.lock().unwrap().remove(&seq);
+                let mut st = i.stats.lock().unwrap();
+                let s = st.entry(*addr.ip()).or_default();
+                s.d.timeouts += 1;
+                s.d.last_error = Some(format!("{} timed out", p::op_name(p::op_of(&pkt))));
+            }
+        }
+    }
+    Err("no reply (timeout)".into())
+}
+
+/// Treat any result other than 0x0001 as a failure the user should hear about.
+fn command(i: &Inner, addr: SocketAddrV4, what: &str, build: &dyn Fn(u16) -> Vec<u8>) -> Result<(), String> {
+    let reply = request(i, addr, build)?;
+    match p::result_of(&reply) {
+        code if p::result_ok(code) => Ok(()),
+        code => {
+            let msg = format!("{what}: device answered with result code 0x{code:04x}");
+            let mut st = i.stats.lock().unwrap();
+            let s = st.entry(*addr.ip()).or_default();
+            s.d.errors += 1;
+            s.d.last_error = Some(msg.clone());
+            Err(msg)
+        }
+    }
+}
+
+/// Read channel lists/subscriptions for one device on a worker thread (skipped if already polling).
+fn poll(i: &Arc<Inner>, name: &str, full: bool) {
+    let (addr, counts) = {
+        let mut devs = i.devs.lock().unwrap();
+        let Some(d) = devs.get_mut(name) else { return };
+        if d.polling { return; }
+        d.polling = true;
+        (SocketAddrV4::new(d.ip, d.port), d.counts)
+    };
+    let i = i.clone();
+    let name = name.to_string();
+    thread::spawn(move || {
+        let res = (|| -> Result<(Option<((u16, u16), Vec<TxCh>)>, Vec<RxCh>), String> {
+            let mut fresh = None;
+            let counts = match (full, counts) {
+                (false, Some(c)) => c,
+                _ => {
+                    let c = p::parse_channel_count(&request(&i, addr, &p::channel_count)?);
+                    let mut tx: BTreeMap<u16, TxCh> = BTreeMap::new();
+                    let mut start = 1;
+                    // Devices return as many entries per reply as fit (not always 16): continue after the last one.
+                    while start <= c.0 {
+                        let n = c.0 - start + 1;
+                        let page = p::parse_tx(&request(&i, addr, &|s| p::tx_channels(s, start))?, n);
+                        let last = page.iter().map(|ch| ch.num).max().unwrap_or(0);
+                        for ch in page { tx.insert(ch.num, ch); }
+                        if let Ok(b) = request(&i, addr, &|s| p::tx_friendly_names(s, start)) {
+                            for (num, nm) in p::parse_friendly(&b, n) { if let Some(t) = tx.get_mut(&num) { t.name = nm; } }
+                        }
+                        start = if last >= start { last + 1 } else { start + p::PAGE };
+                    }
+                    for k in 1..=c.0 { tx.entry(k).or_insert_with(|| TxCh { num: k, name: default_name(k) }); }
+                    fresh = Some((c, tx.into_values().collect()));
+                    c
+                }
+            };
+            let mut rx: BTreeMap<u16, RxCh> = BTreeMap::new();
+            let mut start = 1;
+            while start <= counts.1 {
+                let n = counts.1 - start + 1;
+                let page = p::parse_rx(&request(&i, addr, &|s| p::rx_channels(s, start))?, n, &name);
+                let last = page.iter().map(|ch| ch.num).max().unwrap_or(0);
+                for ch in page { rx.insert(ch.num, ch); }
+                start = if last >= start { last + 1 } else { start + p::PAGE };
+            }
+            for k in 1..=counts.1 {
+                rx.entry(k).or_insert_with(|| RxCh { num: k, name: default_name(k), tx_device: None, tx_channel: None, status: 0, status_info: p::status_info(0) });
+            }
+            Ok((fresh, rx.into_values().collect()))
+        })();
+
+        let mut devs = i.devs.lock().unwrap();
+        let Some(d) = devs.get_mut(&name) else { return };
+        d.polling = false;
+        match res {
+            Ok((fresh, rx)) => {
+                let mut changed = d.error.take().is_some();
+                if let Some((c, tx)) = fresh {
+                    changed |= d.counts != Some(c) || d.tx != tx;
+                    d.counts = Some(c);
+                    d.tx = tx;
+                }
+                changed |= d.rx != rx;
+                d.rx = rx;
+                d.last_seen = Instant::now();
+                drop(devs);
+                if changed { (i.notify)(); }
+            }
+            Err(e) => {
+                if d.error.as_deref() != Some(&e) {
+                    d.error = Some(e.clone());
+                    drop(devs);
+                    (i.log)("warn", format!("{name}: {e}"));
+                    (i.notify)();
+                }
+            }
+        }
+    });
+}
+
+impl Driver for DanteDriver {
+    fn id(&self) -> &'static str { "dante" }
+
+    fn devices(&self) -> Vec<Device> {
+        let stats = self.inner.stats.lock().unwrap();
+        let mut v: Vec<Device> = self.inner.devs.lock().unwrap().values().map(|d| Device {
+            name: d.name.clone(),
+            driver: "dante",
+            ip: d.ip.to_string(),
+            port: d.port,
+            model: d.txt.get("model").cloned().unwrap_or_default(),
+            manufacturer: d.txt.get("mf").cloned().unwrap_or_default(),
+            online: d.online,
+            error: d.error.clone(),
+            sample_rate: d.txt.get("rate").and_then(|r| r.parse().ok()),
+            latency_ms: d.txt.get("latency_ns").and_then(|r| r.parse::<f64>().ok()).map(|ns| ns / 1e6),
+            encoding: d.txt.get("en").and_then(|r| r.parse().ok()),
+            diag: Some(stats.get(&d.ip).map(|s| s.d.clone()).unwrap_or_default()),
+            clock: self.inner.clock.info(d.ip),
+            tx: d.tx.clone(),
+            rx: d.rx.clone(),
+        }).collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        v
+    }
+
+    fn owns(&self, name: &str) -> bool { self.inner.devs.lock().unwrap().contains_key(name) }
+
+    fn subscribe(&self, rx_device: &str, rx: u16, tx_device: &str, tx_channel: &str) -> Result<(), String> {
+        let addr = self.addr(rx_device)?;
+        let r = command(&self.inner, addr, &format!("{rx_device} rx {rx}"), &|s| p::add_subscription(s, rx, tx_channel, tx_device));
+        self.repoll(rx_device);
+        r
+    }
+
+    fn unsubscribe(&self, rx_device: &str, rx: u16) -> Result<(), String> {
+        let addr = self.addr(rx_device)?;
+        let r = command(&self.inner, addr, &format!("{rx_device} rx {rx}"), &|s| p::remove_subscription(s, rx));
+        self.repoll(rx_device);
+        r
+    }
+
+    fn rename_device(&self, old: &str, new: &str) -> Result<(), String> {
+        let addr = self.addr(old)?;
+        command(&self.inner, addr, &format!("rename {old}"), &|s| p::set_device_name(s, new))?;
+        // The device re-announces itself under the new name; move our entry now so the UI follows.
+        let mut devs = self.inner.devs.lock().unwrap();
+        if let Some(mut d) = devs.remove(old) {
+            d.name = new.to_string();
+            devs.insert(new.to_string(), d);
+        }
+        drop(devs);
+        (self.inner.notify)();
+        self.repoll(new);
+        Ok(())
+    }
+
+    fn rename_channel(&self, device: &str, side: &str, num: u16, name: &str) -> Result<(), String> {
+        let addr = self.addr(device)?;
+        let what = format!("rename {device} {side} {num}");
+        match side {
+            "rx" => command(&self.inner, addr, &what, &|s| p::set_rx_channel_name(s, num, name))?,
+            "tx" => command(&self.inner, addr, &what, &|s| p::set_tx_channel_name(s, num, name))?,
+            _ => return Err("side must be rx or tx".into()),
+        }
+        let i = self.inner.clone();
+        let n = device.to_string();
+        thread::spawn(move || { thread::sleep(Duration::from_millis(300)); poll(&i, &n, true); });
+        Ok(())
+    }
+
+    fn clock_listening(&self) -> bool { self.inner.clock_ok.load(Ordering::Relaxed) }
+
+    fn clock_leaders(&self) -> Vec<ClockLeader> {
+        let devs = self.inner.devs.lock().unwrap();
+        self.inner.clock.leaders().into_iter().map(|(ip, info)| ClockLeader {
+            ip: ip.to_string(),
+            device: devs.values().find(|d| d.ip == ip).map(|d| d.name.clone()),
+            info,
+        }).collect()
+    }
+
+    fn refresh(&self) {
+        let names: Vec<String> = self.inner.devs.lock().unwrap().keys().cloned().collect();
+        for n in names { poll(&self.inner, &n, true); }
+    }
+}
+
+impl DanteDriver {
+    fn addr(&self, name: &str) -> Result<SocketAddrV4, String> {
+        let devs = self.inner.devs.lock().unwrap();
+        let d = devs.get(name).ok_or_else(|| format!("unknown device {name}"))?;
+        if !d.online { return Err(format!("{name} is offline")); }
+        Ok(SocketAddrV4::new(d.ip, d.port))
+    }
+    fn repoll(&self, name: &str) {
+        let i = self.inner.clone();
+        let n = name.to_string();
+        thread::spawn(move || { thread::sleep(Duration::from_millis(250)); poll(&i, &n, false); });
+    }
+}

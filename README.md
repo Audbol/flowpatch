@@ -1,0 +1,90 @@
+# Patchbay: a Dante routing designer
+
+Patchbay is an object-and-wire controller for Dante audio networks. Each device is a block on a canvas. Its receive channels are input nodes on the left edge and its transmit channels are output nodes on the right. Dragging a wire from an output to an input creates a Dante subscription.
+
+## Desktop app (Windows, Rust + Tauri)
+
+The desktop app is the main way to run Patchbay. Its backend is written in Rust (`src-tauri/`): mDNS discovery, the Dante ARC protocol, the device simulator and the routing engine. The canvas UI in `public/` runs in a native window through WebView2.
+
+- **Install:** run the `Patchbay_<version>_x64-setup.exe` installer from the repository's Releases page. It installs per-user, with no admin rights needed. A fresh install starts in read-only mode.
+- **Network settings:** the **⚙ Network** toolbar button picks the Dante network interface and turns the simulator on or off. The app restarts to apply them. Settings are stored in `%APPDATA%\app.patchbay.controller\settings.json`.
+- **Command-line overrides:** `Patchbay.exe --sim`, `--no-dante`, `--read-only`, `--iface=<ip or adapter name>`.
+- **Save and Open** use native Windows file dialogs.
+
+Build it yourself (needs Rust with MSVC and Node, for the Tauri CLI):
+
+```powershell
+cd src-tauri
+cargo test
+npx @tauri-apps/cli@2 build    # installers land in the target folder under release\bundle\
+```
+
+If the Windows linker fails with LNK1104 because the checkout path is very long, point the build at a short folder. Create `src-tauri/.cargo/config.toml` (it is git-ignored, since it is machine-specific):
+
+```toml
+[build]
+target-dir = "C:/patchbay-target"
+```
+
+Testing on real hardware: follow [docs/REAL-NETWORK-TEST.md](docs/REAL-NETWORK-TEST.md).
+
+## Browser version (Node)
+
+The original Node server still works and needs no dependencies, only Node 18 or newer.
+
+```powershell
+node server.js --sim --no-dante   # simulator only, no hardware needed
+node server.js                    # live Dante network
+node server.js --sim              # both together
+node server.js --iface=192.168.1.20 --port=8740
+```
+
+Then open http://127.0.0.1:8740. Add `--host=0.0.0.0` to reach it from other machines.
+
+## Features
+
+| | |
+|---|---|
+| **Canvas** | Drag devices from the Object Browser onto the canvas. Drag from an output node to an input node to wire them. Shift-click nodes to select a range, then drag one of them to wire many channels in order. |
+| **Live mode** | Every wire you add or delete is sent to the network immediately. Wire colours show subscription status: blue means connected, dashed amber means unresolved or in progress, red means error, grey means the device is offline. |
+| **Offline design** | Edit freely without touching the network. **Send to network** compares the design with the network and lets you review every receive-channel change before it is applied. **Retrieve** loads the current network routing into the design. |
+| **Matrix** | A grid view with transmitters across the top and receivers down the side. You can collapse devices and filter channels. |
+| **Design files** | Save and open `.pbd.json` files. They cache channel lists, so a design opens even when the devices are not on the network. Opening a file always switches to Offline mode, so a file never overwrites the network without your review. |
+| **Pages** | A design can have several canvas pages (tabs under the canvas). All pages share one routing table. A wire whose other end is on another page is drawn as a label such as `FOH-CONSOLE · 3 (Page 2)`. Click the label to jump to that device. Right-click a tab to rename, move or delete it. |
+| **Collapsible blocks** | The ▾ button on a device header hides every channel that has no connection. Click it again (▸) to show all channels. |
+| **Wires as labels** | Right-click a device and choose "Show wires as labels" to replace its wires with labels at both ends, like off-page connectors. This keeps busy pages readable. |
+| **Copy / paste / align** | Ctrl+C, Ctrl+V and Ctrl+D work on canvas objects. Paste works across pages, and a device that is already on the target page is skipped. **More ▾** and the right-click menu offer align (edges and centers) and distribute for multiple selected objects. |
+| **Export and print** | **More ▾ → Export page as SVG** saves the current page as a standalone vector drawing. **Print page** (Ctrl+P) prints the page fitted to landscape paper; choose "Save as PDF" in the print dialog to get a PDF. |
+| **Routing snapshots** | **Save snapshot…** stores which source feeds every receive channel, for all devices in the design or only this page's devices. Clicking a snapshot shows a review of every channel that would change. In Live mode, confirming sends those changes to the network. In Offline mode, it loads them into the design. The ⋯ menu offers update, rename and delete. Snapshots are saved in the design file. |
+| **Clock leader / followers** | Patchbay listens (only listens, it never sends) to the PTP clock messages Dante devices use to elect their leader. The toolbar chip shows the current **Clock leader** and ★ if it is a preferred leader. Each device block and list entry shows a LEADER or FOLLOWER badge, and Properties has a Clock section. If more than one device is leading, the chip turns red, which usually means the network is split. Click the chip for a clock table. AES67 (PTPv2) roles are shown too. Clock settings cannot be changed from Patchbay. |
+| **Device settings** | The Properties panel shows sample rate, encoding and latency (read-only). Devices and their transmit and receive channels can be renamed on the network, and Patchbay offers to re-point existing subscriptions to the new names. |
+| **Read-only mode and diagnostics** | Read-only mode (Network settings, or `--read-only`) blocks all writes to the network. Each device's Properties panel shows control-protocol health: requests, timeouts, round-trip time and the last error. **Export diagnostics…** saves a JSON bundle with the event log and the recent packet capture, which is useful for a bug report against a specific device. |
+| **Annotations** | Text labels and group boxes. Moving a group box moves everything inside it. |
+| **Other** | Undo and redo, right-click menus, "Wire 1:1 from…" bulk patching, Arrange by signal flow, zoom and pan, and an event log. |
+
+Shortcuts: Ctrl+S, Ctrl+O, Ctrl+Z, Ctrl+Y, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+D, Ctrl+P, Ctrl+PgUp/PgDn (switch page), Del, F (fit), Esc. Space+drag or middle-drag pans the canvas.
+
+## Scope of Send
+
+Send only changes receive channels on devices that are **placed on the canvas and online**. Receivers on devices that are not in the design are left alone.
+
+## Live-network caveats (read before using on a show network)
+
+- The Dante control protocol is proprietary. `lib/dante-protocol.js` implements the packet layout that the open-source community has documented for discovery (`_netaudio-arc._udp` mDNS), reading channel counts and names, reading subscriptions, and adding or removing subscriptions. It is **not** an Audinate specification. It has only been tested against synthetic packets (`npm test`), not real hardware.
+- Device and channel renaming use packet layouts that are inferred from community documentation and have not been verified against hardware. Try them on a spare device first. If a device rejects a request, its reply code appears in the event log and in diagnostics.
+- Sample rate, latency and encoding are shown but cannot be changed. Clocking, AES67 and Dante Domain Manager are **not** implemented. Canvas labels change the design, not the device.
+- Test on a bench network first. If parsing fails on a particular device, the device still shows up, with generic channel names.
+
+## Layout
+
+```
+server.js               HTTP + SSE server, merges drivers
+lib/mdns.js             zero-dependency mDNS / DNS-SD browser
+lib/dante-protocol.js   ARC packet builders and parsers
+lib/dante-driver.js     discovery, polling, subscribe/unsubscribe
+lib/sim-driver.js       six virtual devices for demos
+public/                 UI (canvas.js, matrix.js, state.js, app.js, tauri-bridge.js)
+test/protocol.test.js   packet tests (Node)
+src-tauri/src/          Rust desktop backend: protocol.rs, mdns.rs, dante.rs, sim.rs, hub.rs, main.rs
+tools/build-standalone.js  builds the single-file browser demo
+```

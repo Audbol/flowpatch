@@ -1,0 +1,74 @@
+# Patchbay 0.3.0: real Dante network test
+
+The Dante control code has so far only been tested against simulated devices and synthetic packets.
+This test checks it against real hardware, step by step, from safest to riskiest.
+
+**Use a bench network or spare devices, not a live show.**
+Write down how the devices are patched first (a screenshot of Dante Controller is enough), so you can put them back.
+
+## Before you start
+
+1. Install `Patchbay_0.3.0_x64-setup.exe`.
+2. Connect the PC to the Dante network (primary network port). Dante Controller can stay open alongside it.
+3. Start Patchbay. If Windows Firewall asks, choose **Allow** for private networks. Without that, discovery and control replies are blocked.
+4. A fresh install starts in **read-only mode** (orange READ-ONLY badge in the toolbar). Patchbay will only watch the network until you turn that off.
+   - If you installed 0.1.0 before, your old settings are kept, so read-only may be off. Turn it on under **⚙ Network** before you start.
+5. Under **⚙ Network**, pick the network adapter that is on the Dante network. Leave Simulator off. Saving restarts the app.
+
+## Stage 1: discovery (read-only, safe)
+
+| # | Check | Expected |
+|---|---|---|
+| 1.1 | Device list on the left | Every Dante device that Dante Controller shows, with the same names, within about 10 seconds |
+| 1.2 | Click a device. Look at Properties | Model, IP address, sample rate, encoding (bit depth) and latency match Dante Controller |
+| 1.3 | Channel counts (e.g. `16×16`) | Match Dante Controller's transmit and receive channel counts |
+| 1.4 | **Place all on canvas** | Each device shows its transmit and receive channels with their real names |
+| 1.5 | Wires | Existing subscriptions are drawn as wires that match Dante Controller's routing view, with the same source channel names |
+| 1.6 | Wire colours | Blue means connected. Compare a few against the status Dante Controller shows. |
+| 1.7 | Unplug one device, wait about a minute | It turns grey (offline). Plug it back in and it returns. |
+| 1.8 | **Matrix** view | Same subscriptions as Dante Controller's routing grid |
+
+| 1.9 | Toolbar chip **Clock leader: …** | Names the same device that Dante Controller's **Clock Status** tab shows as Leader. ★ appears if that device has Preferred Leader ticked. |
+| 1.10 | Leader / Follower badges on blocks and in the device list | Match Dante Controller's Clock Status tab. Followers can take up to a minute to appear after Patchbay starts. |
+| 1.11 | Unplug the leader | Within about 10 seconds another device takes over and the chip follows it. If two devices claim leadership at once, the chip turns red: "⚠ 2 clock leaders". |
+
+If anything is wrong at this stage, stop and do **⚙ Network → Export diagnostics…** (see below).
+
+## Stage 2: routing (turn read-only off)
+
+Go to **⚙ Network**, untick **Read-only mode** and save. Make sure the toolbar says **● Live**.
+
+| # | Action | Expected |
+|---|---|---|
+| 2.1 | Drag one transmit channel onto an unused receive channel | The wire appears, turns blue within a few seconds, and audio passes. Dante Controller shows the same subscription. |
+| 2.2 | Select that wire and press Del | The subscription is removed, in Dante Controller too |
+| 2.3 | Shift-click a range of 4 transmit pins, drag onto a receive pin | 4 subscriptions in order |
+| 2.4 | Ctrl+Z | The 4 subscriptions are removed from the network |
+| 2.5 | Switch to **Offline design**, change 2–3 wires, **Send to network** | The review lists exactly those changes. After sending, the network matches. |
+| 2.6 | Save a **routing snapshot**, change a few routes, click the snapshot | The review lists the changes. Recalling puts the routing back. |
+| 2.7 | Patch across devices from different manufacturers if you have them | Same results as 2.1 |
+
+## Stage 3: renaming (riskiest — use a spare device)
+
+Renaming uses message formats that have **not** been verified on hardware.
+Do this on a device whose name nothing depends on, and note its original name.
+
+| # | Action | Expected |
+|---|---|---|
+| 3.1 | Properties → ✎ on one **receive** channel, rename it | The new name shows in Patchbay and in Dante Controller |
+| 3.2 | ✎ on one **transmit** channel that feeds something | The new name shows. Patchbay offers to re-point the receivers, and audio keeps flowing. |
+| 3.3 | **Rename device on network…** | The device reappears under its new name. Subscriptions from it are re-pointed. |
+| 3.4 | Rename everything back | Names match your notes |
+
+If a device refuses, the event log shows the reply code, e.g. `device answered 0x…`. That code is exactly what's needed to fix it.
+
+## Reporting results
+
+For any step that fails, or looks different from Dante Controller:
+
+1. **⚙ Network → Export diagnostics…** and save the file. It contains the event log, the last few thousand control packets, the device list and your design. It includes device names and IP addresses, but no audio.
+2. Note the step number, the device make/model and its firmware version (shown in Dante Controller → Device View).
+3. Send both back. The packet recording shows exactly where Patchbay's protocol handling differs from what the device expects.
+
+The **Control protocol** block in each device's Properties also gives a quick health check:
+a high timeout count or a `lastError` points at a firewall, adapter or protocol problem.

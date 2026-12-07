@@ -1,0 +1,625 @@
+// Tesira-style design canvas: device objects with RX (input) / TX (output) nodes, wires = Dante subscriptions.
+import { clockOf } from './state.js';
+import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage } from './state.js';
+
+const W = 240, HEAD = 36, ROW = 17, PAD = 6, GRID = 10;
+const NS = 'http://www.w3.org/2000/svg';
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+const snap = (v) => Math.round(v / GRID) * GRID;
+
+let svg, world, layers, drag = null, spaceDown = false, hoverPin = null;
+
+export function initCanvas(el) {
+  svg = el;
+  svg.innerHTML = `
+    <defs>
+      <pattern id="grid-s" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" fill="none" stroke="var(--grid-minor)" stroke-width="0.5"/></pattern>
+      <pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#grid-s)"/><path d="M100 0H0V100" fill="none" stroke="var(--grid-major)" stroke-width="1"/></pattern>
+    </defs>
+    <g id="world">
+      <rect id="bg" x="-50000" y="-50000" width="100000" height="100000" fill="url(#grid)"/>
+      <g id="l-groups"></g><g id="l-wires"></g><g id="l-objects"></g><g id="l-overlay"></g>
+    </g>`;
+  world = svg.querySelector('#world');
+  layers = { groups: svg.querySelector('#l-groups'), wires: svg.querySelector('#l-wires'), objects: svg.querySelector('#l-objects'), overlay: svg.querySelector('#l-overlay') };
+
+  svg.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  svg.addEventListener('wheel', onWheel, { passive: false });
+  svg.addEventListener('dblclick', onDbl);
+  svg.addEventListener('contextmenu', onContext);
+  svg.addEventListener('dragover', (e) => e.preventDefault());
+  svg.addEventListener('drop', onDrop);
+  window.addEventListener('keydown', (e) => { if (e.code === 'Space' && !isTyping(e)) { spaceDown = true; svg.classList.add('panning'); } });
+  window.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; svg.classList.remove('panning'); } });
+  on('render', render);
+}
+
+const isTyping = (e) => /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable;
+
+// ---------- geometry ----------
+// Channel usage is computed once per render pass (blocks set to "connected only" depend on it).
+let usageCache = null;
+function usage() {
+  if (usageCache) return usageCache;
+  const rx = new Set(), tx = new Set();
+  for (const [k, r] of effectiveRoutes()) { const [d, n] = splitKey(k); rx.add(`${d}|${n}`); tx.add(`${r.txDevice}|${r.txChannel}`); }
+  return (usageCache = { rx, tx });
+}
+/** Channels drawn for a device object: all, or only connected ones when the block is collapsed. */
+export function visibleChans(o, d) {
+  if (o.show !== 'used') return { rx: d.rx, tx: d.tx };
+  const u = usage();
+  return { rx: d.rx.filter((c) => u.rx.has(`${d.name}|${c.num}`)), tx: d.tx.filter((c) => u.tx.has(`${d.name}|${c.name}`)) };
+}
+
+export function objSize(o) {
+  if (o.type === 'device') {
+    const v = visibleChans(o, deviceInfo(o.device));
+    const rows = Math.max(v.rx.length, v.tx.length, 1);
+    return { w: W, h: HEAD + PAD * 2 + rows * ROW };
+  }
+  if (o.type === 'text') return { w: Math.max(40, (o.text || '').length * (o.size || 16) * 0.58), h: (o.size || 16) * 1.4 };
+  return { w: o.w, h: o.h };
+}
+function pinPos(o, side, num) {
+  const v = visibleChans(o, deviceInfo(o.device));
+  const i = (side === 'rx' ? v.rx : v.tx).findIndex((c) => c.num === num);
+  if (i < 0) return null;
+  return { x: o.x + (side === 'rx' ? 0 : W), y: o.y + HEAD + PAD + i * ROW + ROW / 2 };
+}
+function toWorld(e) {
+  const r = svg.getBoundingClientRect(); const v = S.design.view;
+  return { x: (e.clientX - r.left - v.x) / v.k, y: (e.clientY - r.top - v.y) / v.k };
+}
+const objById = (id) => S.design.objects.find((o) => o.id === id);
+const deviceObj = (name) => S.design.objects.find((o) => o.type === 'device' && o.device === name);
+
+function wirePath(a, b, stagger) {
+  const dx = b.x - a.x;
+  if (dx > 40) {
+    const xm = Math.round(a.x + dx / 2 + stagger);
+    return `M${a.x} ${a.y}H${xm}V${b.y}H${b.x}`;
+  }
+  const out = a.x + 18 + Math.abs(stagger), inn = b.x - 18 - Math.abs(stagger);
+  const ym = (a.y + b.y) / 2 + (Math.abs(b.y - a.y) < 30 ? 60 : 0);
+  return `M${a.x} ${a.y}H${out}V${ym}H${inn}V${b.y}H${b.x}`;
+}
+
+// ---------- render ----------
+export function render() {
+  if (!svg) return;
+  usageCache = null;
+  const v = S.design.view;
+  world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.k})`);
+  const routes = effectiveRoutes();
+  const selPins = new Set(S.sel.pins.map((p) => `${p.obj}|${p.side}|${p.num}`));
+  const pageName = (name) => { const i = pageOfDevice(name); return i >= 0 && i !== S.design.page ? S.design.pages[i].name : null; };
+
+  // groups
+  let g = '';
+  for (const o of S.design.objects.filter((x) => x.type === 'group')) {
+    const sel = S.sel.objects.has(o.id) ? ' selected' : '';
+    g += `<g class="obj group${sel}" data-kind="obj" data-id="${o.id}">
+      <rect class="group-box" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="6" style="--gc:${o.color || '#6b8fb8'}"/>
+      <text class="group-label" x="${o.x + 10}" y="${o.y + 20}">${esc(o.label)}</text>
+      <rect class="resize" data-kind="resize" data-id="${o.id}" x="${o.x + o.w - 12}" y="${o.y + o.h - 12}" width="12" height="12"/></g>`;
+  }
+  layers.groups.innerHTML = g;
+
+  // wires; routes that are not drawn as lines become labels at one or both ends
+  const connectedRx = new Set(), connectedTx = new Set();
+  const rxTags = new Map();  // "dev|num" -> {text, state, target}
+  const txTags = new Map();  // "dev|num" -> [{text, target}]
+  let w = '', i = 0;
+  for (const [k, r] of routes) {
+    const [rxDev, rxNum] = splitKey(k);
+    const ro = deviceObj(rxDev), to = deviceObj(r.txDevice);
+    const txc = deviceInfo(r.txDevice).tx.find((c) => c.name === r.txChannel);
+    if (ro) connectedRx.add(`${rxDev}|${rxNum}`);
+    if (to && txc) connectedTx.add(`${r.txDevice}|${txc.num}`);
+    const asLabels = (ro && ro.wires === 'labels') || (to && to.wires === 'labels');
+    if (ro && to && txc && !asLabels) {
+      const a = pinPos(to, 'tx', txc.num), b = pinPos(ro, 'rx', rxNum);
+      if (a && b) {
+        const d = wirePath(a, b, ((i++ % 7) - 3) * 4);
+        const sel = S.sel.wire === k ? ' selected' : '';
+        w += `<g class="wire st-${r.state}${sel}" data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><title>${esc(`${r.txDevice} · ${r.txChannel}  →  ${rxDev} · rx ${rxNum}\n${r.label || ''}`)}</title></g>`;
+        continue;
+      }
+    }
+    // label at the receiving end
+    if (ro) {
+      const where = !to ? pageName(r.txDevice) : null;
+      rxTags.set(`${rxDev}|${rxNum}`, { text: `${r.txDevice} · ${r.txChannel}${where ? ` (${where})` : ''}`, state: r.state, target: r.txDevice });
+    }
+    // label at the sending end, when the receiver is in the design (this page as labels, or another page)
+    if (to && txc && (ro || pageName(rxDev))) {
+      const key = `${r.txDevice}|${txc.num}`;
+      if (!txTags.has(key)) txTags.set(key, []);
+      const where = !ro ? pageName(rxDev) : null;
+      txTags.get(key).push({ text: `${rxDev} · ${rxNum}${where ? ` (${where})` : ''}`, target: rxDev });
+    }
+  }
+  layers.wires.innerHTML = w;
+
+  // objects
+  let s = '';
+  for (const o of S.design.objects) {
+    const sel = S.sel.objects.has(o.id) ? ' selected' : '';
+    if (o.type === 'text') {
+      s += `<g class="obj textobj${sel}" data-kind="obj" data-id="${o.id}"><rect class="sel-box" x="${o.x - 4}" y="${o.y - 2}" width="${objSize(o).w + 8}" height="${objSize(o).h + 4}"/><text x="${o.x}" y="${o.y + (o.size || 16)}" style="font-size:${o.size || 16}px;fill:${o.color || 'var(--ink)'}">${esc(o.text)}</text></g>`;
+      continue;
+    }
+    if (o.type !== 'device') continue;
+    const d = deviceInfo(o.device);
+    const vis = visibleChans(o, d);
+    const { h } = objSize(o);
+    const status = !d.present ? 'missing' : !d.online ? 'offline' : d.error ? 'error' : 'online';
+    const collapsed = o.show === 'used';
+    const ck = d.online ? clockOf(d) : null;
+    s += `<g class="obj device st-${status}${sel}${o.wires === 'labels' ? ' labels' : ''}" data-kind="obj" data-id="${o.id}">
+      <rect class="shadow" x="${o.x + 3}" y="${o.y + 4}" width="${W}" height="${h}" rx="5"/>
+      <rect class="body" x="${o.x}" y="${o.y}" width="${W}" height="${h}" rx="5"/>
+      <path class="head" d="M${o.x} ${o.y + HEAD}V${o.y + 5}a5 5 0 0 1 5 -5H${o.x + W - 5}a5 5 0 0 1 5 5V${o.y + HEAD}Z"/>
+      <circle class="led" cx="${o.x + 14}" cy="${o.y + 13}" r="4"/>
+      <text class="title" x="${o.x + 24}" y="${o.y + 17}">${esc(trunc(o.label || d.name, 24))}</text>
+      <text class="sub" x="${o.x + 24}" y="${o.y + 30}">${esc(trunc(`${d.model || ''}${o.label ? ' · ' + d.name : ''}`, ck ? 21 : 30))}</text>
+      ${ck ? `<g class="clk ${ck.role === 'leader' ? 'lead' : 'follow'}"><title>${esc(ck.role === 'leader' ? `Clock leader${ck.preferred ? ' (preferred)' : ''}` : 'Clock follower')}</title><rect x="${o.x + W - 66}" y="${o.y + 22}" width="60" height="11" rx="5.5"/><text x="${o.x + W - 36}" y="${o.y + 30.5}" text-anchor="middle">${ck.role === 'leader' ? `${ck.preferred ? '★ ' : ''}LEADER` : 'FOLLOWER'}</text></g>` : ''}
+      <text class="cnt" x="${o.x + W - 26}" y="${o.y + 17}" text-anchor="end">${collapsed ? `${vis.rx.length}/${d.rx.length}×${vis.tx.length}/${d.tx.length}` : `${d.rx.length}×${d.tx.length}`}</text>
+      <g class="toggle" data-kind="toggle" data-id="${o.id}"><title>${collapsed ? 'Show all channels' : 'Show only connected channels'}</title><rect x="${o.x + W - 22}" y="${o.y + 5}" width="16" height="16" rx="3"/><text x="${o.x + W - 14}" y="${o.y + 17}" text-anchor="middle">${collapsed ? '▸' : '▾'}</text></g>
+      <line class="divider" x1="${o.x + W / 2}" y1="${o.y + HEAD + 3}" x2="${o.x + W / 2}" y2="${o.y + h - 3}"/>`;
+    vis.rx.forEach((c, idx) => {
+      const y = o.y + HEAD + PAD + idx * ROW + ROW / 2;
+      const on = connectedRx.has(`${d.name}|${c.num}`) ? ' on' : '';
+      const ps = selPins.has(`${o.id}|rx|${c.num}`) ? ' psel' : '';
+      const tag = rxTags.get(`${d.name}|${c.num}`);
+      if (idx % 2) s += `<rect class="stripe" x="${o.x + 1}" y="${y - ROW / 2}" width="${W - 2}" height="${ROW}"/>`;
+      s += `<text class="ch rx" x="${o.x + 12}" y="${y + 4}"><tspan class="num">${c.num}</tspan> ${esc(trunc(c.name, 12))}</text>`;
+      if (tag) s += `<text class="tag st-${tag.state}" data-kind="tag" data-dev="${esc(tag.target)}" x="${o.x - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tag.text, 34))} ▸</text>`;
+      s += `<g class="pin rx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="rx" data-num="${c.num}"><rect class="phit" x="${o.x - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x - 4}" y="${y - 4}" width="8" height="8"/></g>`;
+    });
+    vis.tx.forEach((c, idx) => {
+      const y = o.y + HEAD + PAD + idx * ROW + ROW / 2;
+      const on = connectedTx.has(`${d.name}|${c.num}`) ? ' on' : '';
+      const ps = selPins.has(`${o.id}|tx|${c.num}`) ? ' psel' : '';
+      const tags = txTags.get(`${d.name}|${c.num}`);
+      if (idx % 2 && idx >= vis.rx.length) s += `<rect class="stripe" x="${o.x + 1}" y="${y - ROW / 2}" width="${W - 2}" height="${ROW}"/>`;
+      s += `<text class="ch tx" x="${o.x + W - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(c.name, 12))} <tspan class="num">${c.num}</tspan></text>`;
+      if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" x="${o.x + W + 12}" y="${y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
+      s += `<g class="pin tx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="tx" data-num="${c.num}"><rect class="phit" x="${o.x + W - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x + W - 4}" y="${y - 4}" width="8" height="8"/></g>`;
+    });
+    if (!vis.rx.length && !vis.tx.length) {
+      const msg = !d.rx.length && !d.tx.length ? (d.present ? 'Reading channels…' : 'Not on network') : 'No connected channels — click ▸ to show all';
+      s += `<text class="sub empty" x="${o.x + W / 2}" y="${o.y + HEAD + 18}" text-anchor="middle">${msg}</text>`;
+    }
+    s += `</g>`;
+  }
+  layers.objects.innerHTML = s;
+  renderOverlay();
+  usageCache = null;
+  emit('canvas-rendered');
+}
+
+function renderOverlay() {
+  let s = '';
+  if (drag?.type === 'wire') {
+    const a = drag.anchor, b = drag.cur;
+    const [p, q] = drag.side === 'tx' ? [a, b] : [b, a];
+    s += `<path class="rubber" d="${wirePath(p, q, 0)}"/>`;
+    if (drag.fromPins.length > 1) s += `<text class="rubber-label" x="${b.x + 12}" y="${b.y - 8}">${drag.fromPins.length} channels</text>`;
+  }
+  if (drag?.type === 'marquee') {
+    const x = Math.min(drag.start.x, drag.cur.x), y = Math.min(drag.start.y, drag.cur.y);
+    s += `<rect class="marquee" x="${x}" y="${y}" width="${Math.abs(drag.cur.x - drag.start.x)}" height="${Math.abs(drag.cur.y - drag.start.y)}"/>`;
+  }
+  layers.overlay.innerHTML = s;
+  layers.objects.querySelectorAll('.pin.target').forEach((p) => p.classList.remove('target'));
+  if (hoverPin) {
+    const el = layers.objects.querySelector(`.pin[data-id="${hoverPin.obj}"][data-side="${hoverPin.side}"][data-num="${hoverPin.num}"]`);
+    el && el.classList.add('target');
+  }
+}
+
+// ---------- interaction ----------
+function hit(e) {
+  const t = e.target.closest('[data-kind]');
+  if (!t) return { kind: 'bg' };
+  return { kind: t.dataset.kind, id: t.dataset.id, key: t.dataset.key, side: t.dataset.side, num: Number(t.dataset.num), el: t };
+}
+
+function onDown(e) {
+  emit('hide-menu');
+  const p = toWorld(e);
+  if (e.button === 1 || (e.button === 0 && spaceDown)) {
+    e.preventDefault();
+    drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: S.design.view.x, vy: S.design.view.y };
+    return;
+  }
+  if (e.button !== 0) return;
+  const h = hit(e);
+
+  if (h.kind === 'pin') {
+    const pin = { obj: h.id, side: h.side, num: h.num };
+    if (e.shiftKey || e.ctrlKey) { togglePinSelection(pin, e.shiftKey); render(); emit('selection'); return; }
+    const inSel = S.sel.pins.some((q) => q.obj === pin.obj && q.side === pin.side && q.num === pin.num);
+    const fromPins = inSel ? S.sel.pins.filter((q) => q.obj === pin.obj && q.side === pin.side).sort((a, b) => a.num - b.num) : [pin];
+    const o = objById(h.id);
+    drag = { type: 'wire', side: h.side, pin, fromPins, anchor: pinPos(o, h.side, h.num), cur: p, moved: false };
+    return;
+  }
+  if (h.kind === 'toggle') {
+    const o = objById(h.id); checkpoint();
+    o.show = o.show === 'used' ? 'all' : 'used';
+    changed(); return;
+  }
+  if (h.kind === 'tag') { focusDevice(h.el.dataset.dev); return; }
+  if (h.kind === 'resize') {
+    const o = objById(h.id); checkpoint();
+    drag = { type: 'resize', o, start: p, w: o.w, h: o.h };
+    return;
+  }
+  if (h.kind === 'wire') {
+    S.sel.wire = h.key; S.sel.objects.clear(); S.sel.pins = [];
+    render(); emit('selection'); return;
+  }
+  if (h.kind === 'obj') {
+    S.sel.wire = null;
+    if (e.shiftKey || e.ctrlKey) {
+      S.sel.objects.has(h.id) ? S.sel.objects.delete(h.id) : S.sel.objects.add(h.id);
+    } else if (!S.sel.objects.has(h.id)) { S.sel.objects = new Set([h.id]); S.sel.pins = []; }
+    // dragging a group also carries the objects inside it
+    const moving = new Set(S.sel.objects);
+    for (const id of S.sel.objects) {
+      const g = objById(id);
+      if (g?.type === 'group') S.design.objects.forEach((o) => { if (o.type !== 'group' && inside(o, g)) moving.add(o.id); });
+    }
+    drag = { type: 'move', start: p, items: [...moving].map((id) => { const o = objById(id); return { o, x: o.x, y: o.y }; }), moved: false };
+    render(); emit('selection'); return;
+  }
+  // background
+  if (!e.shiftKey) { S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = []; }
+  drag = { type: 'marquee', start: p, cur: p, additive: e.shiftKey };
+  render(); emit('selection');
+}
+
+function inside(o, g) {
+  const s = objSize(o);
+  return o.x >= g.x && o.y >= g.y && o.x + s.w <= g.x + g.w && o.y + s.h <= g.y + g.h;
+}
+
+function togglePinSelection(pin, range) {
+  const same = (q) => q.obj === pin.obj && q.side === pin.side;
+  const idx = S.sel.pins.findIndex((q) => same(q) && q.num === pin.num);
+  if (range && S.sel.pins.length && S.sel.pins.every(same) && idx < 0) {
+    // shift: extend range from the last picked pin on the same side
+    const last = S.sel.pins[S.sel.pins.length - 1];
+    const d = deviceInfo(objById(pin.obj).device);
+    const nums = (pin.side === 'rx' ? d.rx : d.tx).map((c) => c.num);
+    const [a, b] = [nums.indexOf(last.num), nums.indexOf(pin.num)].sort((x, y) => x - y);
+    for (let i = a; i <= b; i++) if (!S.sel.pins.some((q) => same(q) && q.num === nums[i])) S.sel.pins.push({ ...pin, num: nums[i] });
+    return;
+  }
+  if (!S.sel.pins.every(same)) S.sel.pins = [];
+  if (idx >= 0) S.sel.pins.splice(idx, 1); else S.sel.pins.push(pin);
+  S.sel.objects.clear(); S.sel.wire = null;
+}
+
+function onMove(e) {
+  if (!drag) {
+    return;
+  }
+  const p = toWorld(e);
+  if (drag.type === 'pan') {
+    S.design.view.x = drag.vx + (e.clientX - drag.sx); S.design.view.y = drag.vy + (e.clientY - drag.sy);
+    world.setAttribute('transform', `translate(${S.design.view.x} ${S.design.view.y}) scale(${S.design.view.k})`);
+    emit('view');
+    return;
+  }
+  if (drag.type === 'move') {
+    const dx = p.x - drag.start.x, dy = p.y - drag.start.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    if (!drag.moved) { checkpoint(); drag.moved = true; }
+    for (const it of drag.items) { it.o.x = snap(it.x + dx); it.o.y = snap(it.y + dy); }
+    render(); return;
+  }
+  if (drag.type === 'resize') {
+    drag.o.w = Math.max(120, snap(drag.w + p.x - drag.start.x)); drag.o.h = Math.max(60, snap(drag.h + p.y - drag.start.y));
+    render(); return;
+  }
+  if (drag.type === 'wire') {
+    drag.cur = p; drag.moved = true;
+    const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-kind="pin"]');
+    hoverPin = t && t.dataset.side !== drag.side ? { obj: t.dataset.id, side: t.dataset.side, num: Number(t.dataset.num) } : null;
+    renderOverlay(); return;
+  }
+  if (drag.type === 'marquee') { drag.cur = p; renderOverlay(); }
+}
+
+function onUp(e) {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.type === 'wire') {
+    const target = hoverPin; hoverPin = null;
+    if (target) connect(d.fromPins, target);
+    else if (!d.moved || Math.hypot(d.cur.x - d.anchor.x, d.cur.y - d.anchor.y) < 4) {
+      // plain click on a pin = select it
+      S.sel.pins = [d.pin]; S.sel.objects.clear(); S.sel.wire = null; emit('selection');
+    }
+    render(); return;
+  }
+  if (d.type === 'marquee') {
+    const x1 = Math.min(d.start.x, d.cur.x), y1 = Math.min(d.start.y, d.cur.y), x2 = Math.max(d.start.x, d.cur.x), y2 = Math.max(d.start.y, d.cur.y);
+    if (x2 - x1 > 4 || y2 - y1 > 4) {
+      for (const o of S.design.objects) {
+        const s = objSize(o);
+        if (o.x < x2 && o.x + s.w > x1 && o.y < y2 && o.y + s.h > y1 && !(o.type === 'group' && !(o.x >= x1 && o.y >= y1 && o.x + o.w <= x2 && o.y + o.h <= y2))) S.sel.objects.add(o.id);
+      }
+    }
+    render(); emit('selection'); return;
+  }
+  if (d.type === 'move' || d.type === 'resize') { if (d.moved || d.type === 'resize') changed(); }
+  if (d.type === 'pan') changed();
+}
+
+/** Wire one or many source nodes onto a target node and the nodes that follow it. */
+function connect(fromPins, target) {
+  const tObj = objById(target.obj);
+  const tDev = deviceInfo(tObj.device);
+  const fObj = objById(fromPins[0].obj);
+  const fDev = deviceInfo(fObj.device);
+  const tList = target.side === 'rx' ? tDev.rx : tDev.tx;
+  const startIdx = tList.findIndex((c) => c.num === target.num);
+  const changes = [];
+  fromPins.forEach((fp, i) => {
+    const tc = tList[startIdx + i];
+    if (!tc) return;
+    const [txDev, txNum, rxDev, rxNum] = fp.side === 'tx' ? [fDev, fp.num, tDev, tc.num] : [tDev, tc.num, fDev, fp.num];
+    const txc = txDev.tx.find((c) => c.num === txNum);
+    changes.push({ rxDevice: rxDev.name, rxChannel: rxNum, txDevice: txDev.name, txChannel: txc.name });
+  });
+  S.sel.pins = [];
+  applyRoutes(changes);
+}
+
+function onWheel(e) {
+  e.preventDefault();
+  const r = svg.getBoundingClientRect(); const v = S.design.view;
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const k = Math.min(3, Math.max(0.15, v.k * Math.exp(-e.deltaY * 0.0015)));
+  v.x = mx - (mx - v.x) * (k / v.k); v.y = my - (my - v.y) * (k / v.k); v.k = k;
+  render(); emit('view'); changed();
+}
+
+function onDbl(e) {
+  const h = hit(e);
+  if (h.kind === 'obj') {
+    const o = objById(h.id);
+    if (o.type === 'text' || o.type === 'group' || o.type === 'device') emit('edit-label', o);
+  }
+}
+
+function onContext(e) {
+  e.preventDefault();
+  const h = hit(e); const p = toWorld(e);
+  emit('context-menu', { x: e.clientX, y: e.clientY, hit: h, world: p });
+}
+
+function onDrop(e) {
+  e.preventDefault();
+  const name = e.dataTransfer.getData('text/x-device');
+  const kind = e.dataTransfer.getData('text/x-annotation');
+  const p = toWorld(e);
+  if (name) addDevice(name, p.x, p.y);
+  if (kind) addAnnotation(kind, p.x, p.y);
+}
+
+// ---------- commands used by the app shell ----------
+export function addDevice(name, x, y) {
+  if (deviceObj(name)) { const o = deviceObj(name); S.sel.objects = new Set([o.id]); centerOn(o); changed(); emit('selection'); return o; }
+  checkpoint();
+  if (x == null) { const c = viewCenter(); x = c.x - W / 2; y = c.y - 100; }
+  const o = { id: uid(), type: 'device', device: name, x: snap(x), y: snap(y) };
+  S.design.objects.push(o);
+  // In offline mode, pull this device's current network routing into the design so nothing is lost.
+  if (S.mode === 'offline') {
+    const nd = netDevice(name);
+    nd && nd.rx.forEach((c) => { if (c.txDevice && !S.design.routes[rkey(name, c.num)]) S.design.routes[rkey(name, c.num)] = { txDevice: c.txDevice, txChannel: c.txChannel }; });
+  }
+  S.sel.objects = new Set([o.id]);
+  changed(); emit('selection');
+  return o;
+}
+
+export function addAnnotation(kind, x, y) {
+  checkpoint();
+  if (x == null) { const c = viewCenter(); x = c.x; y = c.y; }
+  const o = kind === 'group'
+    ? { id: uid(), type: 'group', label: 'Group', x: snap(x), y: snap(y), w: 560, h: 360, color: '#6b8fb8' }
+    : { id: uid(), type: 'text', text: 'Label', x: snap(x), y: snap(y), size: 18 };
+  S.design.objects[kind === 'group' ? 'unshift' : 'push'](o);
+  S.sel.objects = new Set([o.id]);
+  changed(); emit('selection');
+  if (kind === 'text') emit('edit-label', o);
+}
+
+export function deleteSelection() {
+  if (S.sel.wire) {
+    const [dev, num] = splitKey(S.sel.wire); S.sel.wire = null;
+    applyRoutes([{ rxDevice: dev, rxChannel: num, txDevice: null, txChannel: null }]); return;
+  }
+  if (S.sel.pins.length) { disconnectPins(S.sel.pins); S.sel.pins = []; return; }
+  if (!S.sel.objects.size) return;
+  checkpoint();
+  S.design.objects = S.design.objects.filter((o) => !S.sel.objects.has(o.id));
+  S.sel.objects.clear(); changed(); emit('selection');
+}
+
+export function disconnectPins(pins) {
+  const changes = [];
+  for (const p of pins) {
+    const dev = deviceInfo(objById(p.obj).device);
+    if (p.side === 'rx') changes.push({ rxDevice: dev.name, rxChannel: p.num, txDevice: null, txChannel: null });
+    else {
+      const name = dev.tx.find((c) => c.num === p.num)?.name;
+      for (const [k, r] of effectiveRoutes()) if (r.txDevice === dev.name && r.txChannel === name) { const [d, n] = splitKey(k); changes.push({ rxDevice: d, rxChannel: n, txDevice: null, txChannel: null }); }
+    }
+  }
+  applyRoutes(changes);
+}
+
+export function disconnectDevice(name, side) {
+  const d = deviceInfo(name);
+  const o = deviceObj(name);
+  disconnectPins((side === 'rx' ? d.rx : d.tx).map((c) => ({ obj: o.id, side, num: c.num })));
+}
+
+export function viewCenter() {
+  const r = svg.getBoundingClientRect(); const v = S.design.view;
+  return { x: (r.width / 2 - v.x) / v.k, y: (r.height / 2 - v.y) / v.k };
+}
+
+function centerOn(o) {
+  const r = svg.getBoundingClientRect(); const v = S.design.view; const s = objSize(o);
+  v.x = r.width / 2 - (o.x + s.w / 2) * v.k; v.y = r.height / 2 - (o.y + Math.min(s.h, 300) / 2) * v.k;
+}
+
+export function zoomToFit() {
+  if (!S.design.objects.length) { S.design.view = { x: 60, y: 40, k: 1 }; changed(); return; }
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const o of S.design.objects) { const s = objSize(o); x1 = Math.min(x1, o.x - 180); y1 = Math.min(y1, o.y); x2 = Math.max(x2, o.x + s.w + 40); y2 = Math.max(y2, o.y + s.h); }
+  const r = svg.getBoundingClientRect();
+  const k = Math.min(1.5, Math.max(0.15, Math.min(r.width / (x2 - x1 + 80), r.height / (y2 - y1 + 80))));
+  S.design.view = { k, x: (r.width - (x2 - x1) * k) / 2 - x1 * k, y: (r.height - (y2 - y1) * k) / 2 - y1 * k };
+  changed(); emit('view');
+}
+
+export function zoomBy(f) {
+  const r = svg.getBoundingClientRect(); const v = S.design.view;
+  const k = Math.min(3, Math.max(0.15, v.k * f)); const mx = r.width / 2, my = r.height / 2;
+  v.x = mx - (mx - v.x) * (k / v.k); v.y = my - (my - v.y) * (k / v.k); v.k = k;
+  changed(); emit('view');
+}
+
+/** Lay devices out left→right by signal flow (sources first). */
+export function autoArrange() {
+  const devs = S.design.objects.filter((o) => o.type === 'device');
+  if (!devs.length) return;
+  checkpoint();
+  const names = new Set(devs.map((o) => o.device));
+  const feeders = new Map(devs.map((o) => [o.device, new Set()]));
+  for (const [k, r] of effectiveRoutes()) { const [rx] = splitKey(k); if (names.has(rx) && names.has(r.txDevice) && rx !== r.txDevice) feeders.get(rx).add(r.txDevice); }
+  const col = new Map(devs.map((o) => [o.device, 0]));
+  for (let it = 0; it < devs.length; it++) for (const [n, fs] of feeders) for (const f of fs) col.set(n, Math.max(col.get(n), Math.min(devs.length, col.get(f) + 1)));
+  const cols = new Map();
+  for (const o of devs) { const c = col.get(o.device); if (!cols.has(c)) cols.set(c, []); cols.get(c).push(o); }
+  [...cols.keys()].sort((a, b) => a - b).forEach((c, ci) => {
+    let y = 0;
+    for (const o of cols.get(c).sort((a, b) => a.device.localeCompare(b.device))) { o.x = ci * (W + 280); o.y = y; y += snap(objSize(o).h + 50); }
+  });
+  changed(); zoomToFit();
+}
+
+export function selectAll() { S.sel.objects = new Set(S.design.objects.map((o) => o.id)); render(); emit('selection'); }
+
+/** Jump to a device: switch to the page it is on (if any), select it and center the view on it. */
+export function focusDevice(name) {
+  const i = pageOfDevice(name);
+  if (i < 0) { emit('toast', { msg: `${name} is not placed on any page`, level: 'info' }); return; }
+  switchPage(i);
+  const o = deviceObj(name);
+  S.sel.objects = new Set([o.id]); S.sel.wire = null; S.sel.pins = [];
+  centerOn(o); changed(); emit('selection'); emit('view');
+}
+
+// ---------- clipboard ----------
+let clip = null;
+export function copySelection() {
+  const objs = S.design.objects.filter((o) => S.sel.objects.has(o.id));
+  if (!objs.length) return 0;
+  clip = JSON.parse(JSON.stringify(objs));
+  try { localStorage.setItem('patchbay.clipboard', JSON.stringify(clip)); } catch (_) {}
+  return objs.length;
+}
+export function pasteClipboard(offset = 30) {
+  let items = clip;
+  if (!items) { try { items = JSON.parse(localStorage.getItem('patchbay.clipboard') || 'null'); } catch (_) {} }
+  if (!items || !items.length) return { pasted: 0, skipped: 0 };
+  // A device can appear only once per page; devices already here are skipped.
+  const fresh = items.filter((o) => o.type !== 'device' || !deviceObj(o.device));
+  const skipped = items.length - fresh.length;
+  if (!fresh.length) return { pasted: 0, skipped };
+  checkpoint();
+  const sameSpot = items.some((o) => S.design.objects.some((x) => x.x === o.x && x.y === o.y));
+  const dx = sameSpot ? offset : 0;
+  const ids = new Set();
+  for (const o of fresh) { const n = { ...JSON.parse(JSON.stringify(o)), id: uid(), x: o.x + dx, y: o.y + dx }; S.design.objects.push(n); ids.add(n.id); }
+  clip = JSON.parse(JSON.stringify(fresh.map((o) => ({ ...o, x: o.x + dx, y: o.y + dx }))));
+  S.sel.objects = ids; S.sel.wire = null; S.sel.pins = [];
+  changed(); emit('selection');
+  return { pasted: fresh.length, skipped };
+}
+export function duplicateSelection() { const n = copySelection(); return n ? pasteClipboard() : { pasted: 0, skipped: 0 }; }
+
+// ---------- align / distribute ----------
+export function alignSelection(how) {
+  const objs = S.design.objects.filter((o) => S.sel.objects.has(o.id));
+  if (objs.length < 2 || (how.startsWith('dist') && objs.length < 3)) return false;
+  checkpoint();
+  const box = (o) => { const s = objSize(o); return { l: o.x, t: o.y, r: o.x + s.w, b: o.y + s.h, w: s.w, h: s.h }; };
+  const bs = objs.map(box);
+  const L = Math.min(...bs.map((b) => b.l)), R = Math.max(...bs.map((b) => b.r));
+  const T = Math.min(...bs.map((b) => b.t)), B = Math.max(...bs.map((b) => b.b));
+  objs.forEach((o, i) => {
+    const b = bs[i];
+    if (how === 'left') o.x = L;
+    if (how === 'right') o.x = R - b.w;
+    if (how === 'hcenter') o.x = snap((L + R) / 2 - b.w / 2);
+    if (how === 'top') o.y = T;
+    if (how === 'bottom') o.y = B - b.h;
+    if (how === 'vcenter') o.y = snap((T + B) / 2 - b.h / 2);
+  });
+  if (how === 'dist-h' || how === 'dist-v') {
+    const hz = how === 'dist-h';
+    const order = objs.map((o, i) => ({ o, b: bs[i] })).sort((a, b) => (hz ? a.b.l - b.b.l : a.b.t - b.b.t));
+    const total = order.reduce((s, x) => s + (hz ? x.b.w : x.b.h), 0);
+    const gap = ((hz ? R - L : B - T) - total) / (order.length - 1);
+    let pos = hz ? L : T;
+    for (const x of order) { if (hz) x.o.x = snap(pos); else x.o.y = snap(pos); pos += (hz ? x.b.w : x.b.h) + gap; }
+  }
+  changed();
+  return true;
+}
+
+// ---------- export ----------
+/** The current page as a standalone SVG document (styles inlined, fitted to content). */
+export function pageSVG() {
+  const prevSel = S.sel; S.sel = { objects: new Set(), wire: null, pins: [] };
+  render();
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const o of S.design.objects) { const s = objSize(o); x1 = Math.min(x1, o.x - 230); y1 = Math.min(y1, o.y - 10); x2 = Math.max(x2, o.x + s.w + 230); y2 = Math.max(y2, o.y + s.h + 10); }
+  if (!isFinite(x1)) { x1 = 0; y1 = 0; x2 = 400; y2 = 200; }
+  const w = Math.ceil(x2 - x1), h = Math.ceil(y2 - y1);
+  const css = [];
+  for (const sh of document.styleSheets) { try { for (const r of sh.cssRules) css.push(r.cssText); } catch (_) {} }
+  const vars = getComputedStyle(document.documentElement);
+  const varNames = new Set(css.join('\n').match(/--[\w-]+/g) || []);
+  const rootVars = [...varNames].map((n) => `${n}:${vars.getPropertyValue(n)}`).join(';');
+  const inner = world.innerHTML.replace(/<g class="toggle"[\s\S]*?<\/g>/g, '')
+    .replace(/ data-[\w-]+="[^"]*"/g, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ');
+  const out = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="${NS}" class="canvas export" width="${w}" height="${h}" viewBox="${x1} ${y1} ${w} ${h}" style="${rootVars}">
+<style><![CDATA[${css.join('\n').replace(/\]\]>/g, '')}]]></style>
+<rect x="${x1}" y="${y1}" width="${w}" height="${h}" fill="${bgColor()}"/>
+<text x="${x1 + 12}" y="${y1 + h - 10}" class="export-foot" style="font:11px sans-serif;fill:#888">${esc(S.design.name)} — ${esc(S.design.pages[S.design.page].name)} — ${new Date().toLocaleString()}</text>
+${inner}
+</svg>`;
+  S.sel = prevSel; render();
+  return out;
+}
+function bgColor() {
+  for (let el = svg; el; el = el.parentElement) { const c = getComputedStyle(el).backgroundColor; if (c && c !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(c)) return c; }
+  return '#ffffff';
+}

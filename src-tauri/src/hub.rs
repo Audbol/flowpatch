@@ -1,0 +1,170 @@
+//! Owns the drivers, merges their devices, keeps the event log and pushes updates to the window.
+
+use crate::dante::DanteDriver;
+use crate::driver::{Diag, Driver, Log, Lookup, Notify};
+use crate::model::*;
+use crate::protocol::{check_channel_name, check_device_name};
+use crate::sim::SimDriver;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    #[serde(default = "yes")]
+    pub dante: bool,
+    #[serde(default)]
+    pub simulator: bool,
+    #[serde(default)]
+    pub iface: Option<String>,
+    /// Never send routing or naming commands; discovery and monitoring only.
+    #[serde(default)]
+    pub read_only: bool,
+}
+fn yes() -> bool { true }
+impl Default for Settings {
+    // A fresh install starts read-only: watch the network first, then allow changes in Network settings.
+    fn default() -> Self { Self { dante: true, simulator: false, iface: None, read_only: true } }
+}
+
+const READ_ONLY: &str = "Read-only mode is on: Patchbay will not change the network. Turn it off in Network settings.";
+
+pub struct Hub {
+    drivers: Vec<Arc<dyn Driver>>,
+    logs: Arc<Mutex<VecDeque<LogEntry>>>,
+    log: Log,
+    pub diag: Arc<Diag>,
+    read_only: bool,
+}
+
+impl Hub {
+    pub fn start(app: AppHandle, settings: &Settings) -> Arc<Hub> {
+        let (ntx, nrx) = mpsc::channel::<()>();
+        let (ltx, lrx) = mpsc::channel::<LogEntry>();
+        let notify: Notify = Arc::new(move || { let _ = ntx.send(()); });
+        let log: Log = Arc::new(move |level, msg| { let _ = ltx.send(LogEntry { t: now_ms(), level, msg }); });
+        let diag = Arc::new(Diag::default());
+
+        let mut drivers: Vec<Arc<dyn Driver>> = Vec::new();
+        let mut sim_handle: Option<Arc<SimDriver>> = None;
+        if settings.simulator {
+            let s = Arc::new(SimDriver::new(notify.clone(), log.clone()));
+            sim_handle = Some(s.clone());
+            drivers.push(s);
+        }
+        if settings.dante {
+            match DanteDriver::start(settings.iface.clone(), notify.clone(), log.clone(), diag.clone()) {
+                Ok(d) => drivers.push(Arc::new(d)),
+                Err(e) => log("error", format!("Could not start Dante discovery: {e}")),
+            }
+        }
+        if drivers.is_empty() { log("warn", "No drivers enabled - open Network settings to enable Dante or the simulator".into()); }
+        if settings.read_only { log("warn", "Read-only mode: routing and naming commands are disabled".into()); }
+
+        let hub = Arc::new(Hub { drivers, logs: Arc::new(Mutex::new(VecDeque::new())), log: log.clone(), diag, read_only: settings.read_only });
+
+        // Simulated receivers can subscribe to real devices: let the simulator see non-sim drivers.
+        if let Some(sim) = sim_handle {
+            let others: Vec<Arc<dyn Driver>> = hub.drivers.iter().filter(|d| d.id() != "sim").cloned().collect();
+            let lookup: Lookup = Arc::new(move |name| others.iter().flat_map(|d| d.devices()).find(|d| d.name == name));
+            sim.set_external_lookup(lookup);
+        }
+
+        // Log pump
+        let logs = hub.logs.clone();
+        let app2 = app.clone();
+        thread::spawn(move || {
+            for e in lrx {
+                println!("[{}] {}", e.level, e.msg);
+                { let mut l = logs.lock().unwrap(); l.push_back(e.clone()); if l.len() > 500 { l.pop_front(); } }
+                let _ = app2.emit("log", e);
+            }
+        });
+
+        // State pump: coalesce bursts of changes into one snapshot.
+        let h = hub.clone();
+        thread::spawn(move || {
+            while nrx.recv().is_ok() {
+                thread::sleep(Duration::from_millis(40));
+                while nrx.try_recv().is_ok() {}
+                for d in &h.drivers { if d.id() == "sim" && h.drivers.len() > 1 { d.reresolve(); } }
+                let _ = app.emit("state", h.snapshot());
+            }
+        });
+        hub
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            devices: self.drivers.iter().flat_map(|d| d.devices()).collect(),
+            drivers: self.drivers.iter().map(|d| d.id()).collect(),
+            interfaces: crate::mdns::ipv4_ifaces(None).into_iter().map(|(n, ip)| Iface { ifname: n, address: ip.to_string() }).collect(),
+            read_only: self.read_only,
+            clock_leaders: self.drivers.iter().flat_map(|d| d.clock_leaders()).collect(),
+            clock_listening: self.drivers.iter().any(|d| d.clock_listening()),
+            t: now_ms(),
+        }
+    }
+
+    pub fn logs(&self) -> Vec<LogEntry> { self.logs.lock().unwrap().iter().cloned().collect() }
+
+    fn owner(&self, name: &str) -> Result<&Arc<dyn Driver>, String> {
+        self.drivers.iter().find(|d| d.owns(name)).ok_or_else(|| format!("{name} not found on network"))
+    }
+
+    fn writable(&self) -> Result<(), String> { if self.read_only { Err(READ_ONLY.into()) } else { Ok(()) } }
+
+    pub fn route(&self, c: &RouteChange) -> Result<(), String> {
+        self.writable()?;
+        let d = self.owner(&c.rx_device)?;
+        match (&c.tx_device, &c.tx_channel) {
+            (Some(td), Some(tc)) => {
+                d.subscribe(&c.rx_device, c.rx_channel, td, tc)?;
+                (self.log)("info", format!("Route {tc}@{td} -> {} rx {}", c.rx_device, c.rx_channel));
+            }
+            _ => {
+                d.unsubscribe(&c.rx_device, c.rx_channel)?;
+                (self.log)("info", format!("Cleared {} rx {}", c.rx_device, c.rx_channel));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply(&self, changes: Vec<RouteChange>) -> Vec<RouteResult> {
+        let results: Vec<RouteResult> = changes.into_iter().map(|c| match self.route(&c) {
+            Ok(()) => RouteResult { change: c, ok: true, error: None },
+            Err(e) => { (self.log)("error", e.clone()); RouteResult { change: c, ok: false, error: Some(e) } }
+        }).collect();
+        let ok = results.iter().filter(|r| r.ok).count();
+        (self.log)("info", format!("Sent to network: {ok}/{} changes applied", results.len()));
+        results
+    }
+
+    pub fn rename_device(&self, old: &str, new: &str) -> Result<(), String> {
+        self.writable()?;
+        check_device_name(new)?;
+        if old == new { return Ok(()); }
+        if self.drivers.iter().any(|d| d.owns(new)) { return Err(format!("A device named {new} is already on the network")); }
+        self.owner(old)?.rename_device(old, new)?;
+        (self.log)("info", format!("Renamed device {old} -> {new}"));
+        Ok(())
+    }
+
+    pub fn rename_channel(&self, device: &str, side: &str, num: u16, name: &str) -> Result<(), String> {
+        self.writable()?;
+        check_channel_name(name)?;
+        self.owner(device)?.rename_channel(device, side, num, name)?;
+        (self.log)("info", format!("Renamed {device} {side} {num} -> {name}"));
+        Ok(())
+    }
+
+    pub fn refresh(&self) { for d in &self.drivers { d.refresh(); } }
+
+    pub fn set_online(&self, name: &str, online: bool) -> Result<(), String> {
+        self.drivers.iter().find(|d| d.id() == "sim").ok_or("Simulator not enabled")?.set_online(name, online)
+    }
+}
