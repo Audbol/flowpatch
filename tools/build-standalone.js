@@ -61,6 +61,7 @@ ${cjs('sim-driver', rd('lib/sim-driver.js'))}
     'POST /api/refresh': async () => { sim.refresh(); return { ok: true }; },
     'POST /api/rename-device': async (b) => { P.checkDeviceName(b.new); if (b.old !== b.new) { await sim.renameDevice(b.old, b.new); log('info', 'Renamed device ' + b.old + ' -> ' + b.new); } return { ok: true }; },
     'POST /api/rename-channel': async (b) => { P.checkChannelName(b.name); await sim.renameChannel(b.device, b.side, Number(b.num), b.name); log('info', 'Renamed ' + b.device + ' ' + b.side + ' ' + b.num + ' -> ' + b.name); return { ok: true }; },
+    'POST /api/clock-preferred': async (b) => { const r = await sim.setPreferredLeader(b.name, !!b.on); log('info', (b.on ? 'Set' : 'Cleared') + ' Preferred Leader on ' + b.name); return { ok: true, verified: !!r.verified }; },
     'POST /api/sim/online': async (b) => { sim.setOnline(b.name, !!b.online); return { ok: true }; },
   };
   const realFetch = window.fetch.bind(window);
