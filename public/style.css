@@ -372,4 +372,9 @@ html[data-theme=dark] .clk.follow { color: var(--muted); }
 .device .meter { fill: #3fbf6a; opacity: .9; pointer-events: none; }
 .device .meter.warm { fill: #e0b030; opacity: .95; }
 .device .meter.hot { fill: #e0483a; opacity: 1; }
+.device .mpk { fill: #3fbf6a; pointer-events: none; }
+.device .mpk.warm { fill: #e0b030; }
+.device .mpk.hot { fill: #e0483a; }
+.device .mpk.clip { fill: #ff1f10; }
+.wire-info .wi-level { font-variant-numeric: tabular-nums; }
 .toolbar #meter-toggle.active { background: #2c7a4b; border-color: #2c7a4b; }

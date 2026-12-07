@@ -194,7 +194,8 @@ impl Driver for SimDriver {
             let seed = format!("{}{}", d.name, num).bytes().fold(7u64, |a, c| (a * 31 + c as u64) % 1_000_003) % 1000;
             if seed % 5 == 0 { return None; }
             let s = seed as f64;
-            let v = -30.0 + 14.0 * (t * (0.6 + (seed % 7) as f64 / 5.0) + s).sin() + 6.0 * (t * 5.3 + s * 1.7).sin();
+            let hit = 14.0 * (t * (1.7 + (seed % 4) as f64 * 0.4) + s * 0.3).sin().max(0.0).powi(16);
+            let v = -30.0 + 14.0 * (t * (0.6 + (seed % 7) as f64 / 5.0) + s).sin() + 6.0 * (t * 5.3 + s * 1.7).sin() + hit;
             Some(((v.clamp(-72.0, 0.0) * 2.0).round() / 2.0) as f32)
         };
         devs.iter().filter(|d| d.online).map(|d| {

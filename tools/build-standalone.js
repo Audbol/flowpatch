@@ -11,6 +11,7 @@ function wrapModule(name, src) {
   const exported = [];
   src = src.replace(/^import\s*\{([^}]*)\}\s*from\s*'\.\/(\w+)\.js';\s*$/gm, (_, names, mod) => `const {${names}} = __M.${mod};`);
   src = src.replace(/^export\s+(async\s+function|function|const|let)\s+(\w+)/gm, (_, kw, id) => { exported.push(id); return `${kw} ${id}`; });
+  src = src.replace(/^export\s*\{([^}]*)\};?\s*$/gm, (_, names) => { exported.push(...names.split(',').map((x) => x.trim()).filter(Boolean)); return ''; });
   return `/* ---- ${name}.js ---- */\n__M.${name} = {};\n{\n${src}\nObject.assign(__M.${name}, { ${exported.join(', ')} });\n}\n`;
 }
 const ui = ['state', 'canvas', 'matrix', 'app'].map((m) => wrapModule(m, rd(`public/${m}.js`))).join('\n');
@@ -72,6 +73,7 @@ ${cjs('sim-driver', rd('lib/sim-driver.js'))}
     try { const out = await h(opt.body ? JSON.parse(opt.body) : {}); return new Response(JSON.stringify(out), { status: 200 }); }
     catch (e) { return new Response(JSON.stringify({ error: e.message }), { status: 400 }); }
   };
+  window.PatchbayMeters = { subscribe(cb) { const t = setInterval(() => cb(sim.meters()), 40); return () => clearInterval(t); } };
   window.EventSource = class {
     constructor() {
       this._h = {}; this._f = (ev, data) => (this._h[ev] || []).forEach((f) => f({ data: JSON.stringify(data) }));

@@ -17,11 +17,14 @@ use model::*;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
     hub: Arc<Hub>,
     settings: Settings,
+    /// Level meters are pushed to the window only while it has meters on.
+    meter_stream: Arc<AtomicBool>,
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
@@ -68,6 +71,9 @@ fn sim_online(st: State<'_, AppState>, name: String, online: bool) -> Result<(),
 
 #[tauri::command(async)]
 fn meters(st: State<'_, AppState>) -> std::collections::HashMap<String, dante_meters::Levels> { st.hub.meters() }
+
+#[tauri::command]
+fn meter_stream(st: State<'_, AppState>, on: bool) { st.meter_stream.store(on, Ordering::Relaxed) }
 
 #[tauri::command(async)]
 fn clock_preferred(st: State<'_, AppState>, name: String, on: bool) -> Result<serde_json::Value, String> {
@@ -180,10 +186,28 @@ pub fn run() {
         .setup(|app| {
             let settings = load_settings(app.handle());
             let hub = Hub::start(app.handle().clone(), &settings);
-            app.manage(AppState { hub, settings });
+            let meter_stream = Arc::new(AtomicBool::new(false));
+            // ~25 updates a second while meters are shown; sends only when the levels changed
+            let (h, on, handle) = (hub.clone(), meter_stream.clone(), app.handle().clone());
+            std::thread::spawn(move || {
+                let mut last = String::new();
+                loop {
+                    if on.load(Ordering::Relaxed) {
+                        // sorted, so the same levels serialise the same way and are not re-sent
+                        let m: std::collections::BTreeMap<_, _> = h.meters().into_iter().collect();
+                        let s = serde_json::to_string(&m).unwrap_or_default();
+                        if s != last { let _ = handle.emit("meters", &m); last = s; }
+                        std::thread::sleep(std::time::Duration::from_millis(40));
+                    } else {
+                        last.clear();
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                    }
+                }
+            });
+            app.manage(AppState { hub, settings, meter_stream });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, meters, export_diagnostics, save_text, platform])
+        .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, meters, meter_stream, export_diagnostics, save_text, platform])
         .run(tauri::generate_context!())
         .expect("error while running Patchbay");
 }

@@ -57,5 +57,14 @@
     saveText: (content, name, ext, label) => invoke('save_text', { content, name, ext, label }),
     mobile: /Android|iPhone|iPad/i.test(navigator.userAgent),
   };
+  // Level meters: the Rust side emits "meters" about 25 times a second while subscribed.
+  window.PatchbayMeters = {
+    subscribe(cb) {
+      let un = null, gone = false;
+      listen('meters', (e) => cb(e.payload)).then((u) => { if (gone) u(); else un = u; });
+      invoke('meter_stream', { on: true });
+      return () => { gone = true; un && un(); invoke('meter_stream', { on: false }); };
+    },
+  };
   if (window.PatchbayNative.mobile) document.documentElement.classList.add('mobile');
 })();

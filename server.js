@@ -119,6 +119,18 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  // Level meters, pushed about 25 times a second while a client has meters on (only when they changed)
+  if (url.pathname === '/api/meters/stream') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    let last = '', quiet = 0;
+    const tick = setInterval(() => {
+      const s = JSON.stringify(Object.assign({}, ...drivers.map((d) => (d.meters ? d.meters() : {}))));
+      if (s !== last) { last = s; quiet = 0; res.write(`event: meters\ndata: ${s}\n\n`); }
+      else if (++quiet % 400 === 0) res.write(': ping\n\n');
+    }, 40);
+    req.on('close', () => clearInterval(tick));
+    return;
+  }
   if (url.pathname === '/api/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write(`event: state\ndata: ${JSON.stringify(snapshot())}\n\n`);

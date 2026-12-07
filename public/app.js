@@ -586,19 +586,22 @@ applyTheme();
 // ---------- level meters ----------
 // Polled only while shown. Dante devices that send "signal presence" in their heartbeat show levels;
 // the simulator makes some up. Channels without a level stay empty.
-let meterTimer = null;
-async function pollMeters() {
-  if (!S.meters) return;
-  try { setMeters(await api('/api/meters')); } catch (_) {}
-  meterTimer = setTimeout(pollMeters, 150);
+// Levels are pushed about 25 times a second while meters are on: Tauri events in the desktop app,
+// an event stream from the Node server, or the in-page simulator in the demo.
+let meterUnsub = null;
+function subscribeMeters(cb) {
+  if (window.PatchbayMeters) return window.PatchbayMeters.subscribe(cb);
+  const es = new EventSource('/api/meters/stream');
+  es.addEventListener('meters', (e) => cb(JSON.parse(e.data)));
+  return () => es.close();
 }
 function setMeterMode(on) {
   S.meters = on; localStorage.setItem('patchbay.meters', on ? '1' : '0');
   const b = $('#meter-toggle'); b.classList.toggle('active', on);
   b.title = on ? 'Level meters are on. Shown for simulated devices and for Dante devices that broadcast signal presence. Click to hide.' : 'Show level meters on every channel';
-  clearTimeout(meterTimer);
+  if (meterUnsub) { meterUnsub(); meterUnsub = null; }
   render();
-  if (on) pollMeters(); else setMeters({});
+  if (on) meterUnsub = subscribeMeters(setMeters); else setMeters({});
 }
 $('#meter-toggle').addEventListener('click', () => setMeterMode(!S.meters));
 setMeterMode(localStorage.getItem('patchbay.meters') === '1');

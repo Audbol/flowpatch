@@ -202,7 +202,7 @@ export function render() {
       const ps = selPins.has(`${o.id}|rx|${c.num}`) ? ' psel' : '';
       const tag = rxTags.get(`${d.name}|${c.num}`);
       if (idx % 2) s += `<rect class="stripe" x="${o.x + 1}" y="${y - ROW / 2}" width="${W - 2}" height="${ROW}"/>`;
-      if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|rx|${c.num}" x="${o.x + 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/>`;
+      if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|rx|${c.num}" x="${o.x + 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/><rect class="mpk" x="${o.x + 2}" y="${y + ROW / 2 - 4}" width="2" height="3" visibility="hidden"/>`;
       const rl = chLabel(d.name, 'rx', c.num);
       s += `<text class="ch rx${rl ? ' lbl' : ''}" x="${o.x + 12}" y="${y + 4}"><tspan class="num">${c.num}</tspan> ${esc(trunc(rl || c.name, 12))}</text>`;
       if (tag) s += `<text class="tag st-${tag.state}"${tag.color ? ` style="fill:${tag.color}"` : ''} data-kind="tag" data-dev="${esc(tag.target)}" x="${o.x - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tag.text, 34))} ▸</text>`;
@@ -214,7 +214,7 @@ export function render() {
       const ps = selPins.has(`${o.id}|tx|${c.num}`) ? ' psel' : '';
       const tags = txTags.get(`${d.name}|${c.num}`);
       if (idx % 2 && idx >= vis.rx.length) s += `<rect class="stripe" x="${o.x + 1}" y="${y - ROW / 2}" width="${W - 2}" height="${ROW}"/>`;
-      if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|tx|${c.num}" data-r="${o.x + W - 2}" x="${o.x + W - 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/>`;
+      if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|tx|${c.num}" data-r="${o.x + W - 2}" x="${o.x + W - 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/><rect class="mpk" x="${o.x + W - 4}" y="${y + ROW / 2 - 4}" width="2" height="3" visibility="hidden"/>`;
       const tl = chLabel(d.name, 'tx', c.num);
       s += `<text class="ch tx${tl ? ' lbl' : ''}" x="${o.x + W - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tl || c.name, 12))} <tspan class="num">${c.num}</tspan></text>`;
       if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" x="${o.x + W + 12}" y="${y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
@@ -736,7 +736,7 @@ function buildSVG() {
   const varNames = new Set(css.join('\n').match(/--[\w-]+/g) || []);
   const rootVars = [...varNames].map((n) => `${n}:${vars.getPropertyValue(n)}`).join(';');
   const inner = world.innerHTML.replace(/<g class="toggle"[\s\S]*?<\/g>/g, '')
-    .replace(/<rect class="meter[^"]*"[^>]*\/?>(<\/rect>)?/g, '')
+    .replace(/<rect class="(meter|mpk)[^"]*"[^>]*\/?>(<\/rect>)?/g, '')
     .replace(/ data-[\w-]+="[^"]*"/g, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ');
   const out = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="${NS}" class="canvas export" width="${w}" height="${h}" viewBox="${x1} ${y1} ${w} ${h}" style="${rootVars}">
@@ -790,30 +790,103 @@ function infoHtml(t) {
   const num = Number(t.dataset.num);
   if (t.dataset.side === 'rx') {
     const r = routes.get(rkey(o.device, num));
-    return `<div class="wi-title">Input ${num} · <b>${esc(chName(o.device, 'rx', num))}</b> on ${esc(o.device)}</div>`
+    return `<div class="wi-title">Input ${num} · <b>${esc(chName(o.device, 'rx', num))}</b> on ${esc(o.device)}</div>${levelLine(o.device, 'rx', num)}`
       + (r ? `<div class="wi-line">⬅ fed by <b>${esc(r.txDevice)}</b> · ${esc(r.txChannel)}</div>${stPill(r)}` : '<div class="wi-line muted">Not connected — drag an output here</div>');
   }
   const name = chName(o.device, 'tx', num);
-  const dests = [...routes].filter(([, r]) => r.txDevice === o.device && r.txChannel === name).map(([k]) => splitKey(k));
-  return `<div class="wi-title">Output ${num} · <b>${esc(name)}</b> on ${esc(o.device)}</div>`
+  const raw = (deviceInfo(o.device).tx || []).find((c) => c.num === num)?.name;
+  const dests = [...routes].filter(([, r]) => r.txDevice === o.device && r.txChannel === raw).map(([k]) => splitKey(k));
+  return `<div class="wi-title">Output ${num} · <b>${esc(name)}</b> on ${esc(o.device)}</div>${levelLine(o.device, 'tx', num)}`
     + (dests.length ? `<div class="wi-line">➜ feeds ${dests.length} input${dests.length > 1 ? 's' : ''}:</div><ul>${dests.slice(0, 8).map(([d, n]) => `<li><b>${esc(d)}</b> · ${n} ${esc(chName(d, 'rx', n))}</li>`).join('')}${dests.length > 8 ? `<li class="muted">and ${dests.length - 8} more</li>` : ''}</ul>`
       : '<div class="wi-line muted">Not sent anywhere — drag to an input</div>');
 }
 
 // ---------- level meters ----------
 // A bar behind each channel row: -60 dBFS (empty) to 0 dBFS (half the block), green / amber (> -18) / red (> -6).
-let lastMeters = {};
-export function setMeters(m) { lastMeters = m || {}; applyMeters(); }
-function applyMeters() {
-  if (!S.meters) return;
-  const full = W / 2 - 4;
-  for (const r of layers.objects.querySelectorAll('rect.meter')) {
-    const [dev, side, num] = r.dataset.m.split('|');
-    const db = lastMeters[dev]?.[side]?.[num];
-    const w = db == null ? 0 : Math.max(0, Math.min(1, (db + 60) / 60)) * full;
-    r.setAttribute('width', w.toFixed(1));
-    if (r.dataset.r) r.setAttribute('x', (Number(r.dataset.r) - w).toFixed(1));
-    r.setAttribute('class', `meter${db == null ? '' : db > -6 ? ' hot' : db > -18 ? ' warm' : ''}`);
+// Levels arrive ~25 times a second; the bars are animated like a hardware meter between updates:
+// instant rise, a smooth fall (24 dB/s) and a peak tick that holds for 1.5 s (3 s at clip), then falls.
+const FLOOR = -60, FALL = 24, PEAK_FALL = 30, HOLD = 1500, CLIP_HOLD = 3000;
+let lastMeters = {}, meterEls = [], raf = 0, lastT = 0;
+const mstate = new Map(); // "dev|side|num" -> { t: latest dB|null, v: shown dB, p: peak dB, pAt }
+export function setMeters(m) {
+  lastMeters = m || {};
+  if (!S.meters) { mstate.clear(); return; }
+  const seen = new Set();
+  for (const [dev, sides] of Object.entries(lastMeters)) {
+    for (const side of ['tx', 'rx']) {
+      for (const [num, db] of Object.entries(sides?.[side] || {})) {
+        const k = `${dev}|${side}|${num}`; seen.add(k);
+        const st = mstate.get(k);
+        if (st) st.t = db; else mstate.set(k, { t: db, v: FLOOR, p: FLOOR, pAt: 0 });
+      }
+    }
   }
+  for (const [k, st] of mstate) {
+    if (seen.has(k)) continue;
+    st.t = null;
+    if (st.v <= FLOOR && st.p <= FLOOR) mstate.delete(k);
+  }
+  if (!raf) raf = requestAnimationFrame(meterFrame);
 }
+function meterFrame(now) {
+  raf = 0;
+  if (!S.meters) return;
+  const dt = lastT ? Math.min(0.25, (now - lastT) / 1000) : 0;
+  lastT = now;
+  let busy = false;
+  for (const st of mstate.values()) {
+    const target = st.t == null ? FLOOR : Math.max(FLOOR, st.t);
+    if (target >= st.v) st.v = target;
+    else { st.v = Math.max(target, st.v - FALL * dt); busy = true; }
+    if (st.v >= st.p) { st.p = st.v; st.pAt = now; }
+    else {
+      if (now - st.pAt > (st.p >= -0.5 ? CLIP_HOLD : HOLD)) st.p = Math.max(st.v, st.p - PEAK_FALL * dt);
+      busy = true;
+    }
+  }
+  drawMeters();
+  if (busy) raf = requestAnimationFrame(meterFrame); else lastT = 0;
+}
+// called after every render: the rects are new, so look them up once and draw them at once
+function applyMeters() {
+  meterEls = [];
+  if (!S.meters) return;
+  for (const bar of layers.objects.querySelectorAll('rect.meter')) {
+    const tick = bar.nextElementSibling?.classList.contains('mpk') ? bar.nextElementSibling : null;
+    meterEls.push({ bar, tick, key: bar.dataset.m, right: bar.dataset.r ? Number(bar.dataset.r) : null, left: Number(bar.getAttribute('x')), w: -1, pw: -2, cls: '', pcls: '' });
+  }
+  drawMeters();
+}
+const zone = (db) => (db >= -0.5 ? ' clip' : db > -6 ? ' hot' : db > -18 ? ' warm' : '');
+function drawMeters() {
+  const full = W / 2 - 4;
+  const px = (db) => Math.round(Math.max(0, Math.min(1, (db - FLOOR) / -FLOOR)) * full * 2) / 2;
+  for (const m of meterEls) {
+    const st = mstate.get(m.key);
+    const v = st ? st.v : FLOOR, p = st ? st.p : FLOOR;
+    const w = px(v);
+    if (w !== m.w) { m.w = w; m.bar.setAttribute('width', w); if (m.right != null) m.bar.setAttribute('x', m.right - w); }
+    const cls = `meter${v <= FLOOR ? '' : zone(v).replace(' clip', ' hot')}`;
+    if (cls !== m.cls) { m.cls = cls; m.bar.setAttribute('class', cls); }
+    if (!m.tick) continue;
+    const pw = p <= FLOOR + 0.5 ? -1 : Math.max(2, px(p));
+    if (pw !== m.pw) {
+      m.pw = pw;
+      if (pw < 0) m.tick.setAttribute('visibility', 'hidden');
+      else { m.tick.removeAttribute('visibility'); m.tick.setAttribute('x', m.right != null ? m.right - pw : m.left + pw - 2); }
+    }
+    const pcls = `mpk${zone(p)}`;
+    if (pcls !== m.pcls) { m.pcls = pcls; m.tick.setAttribute('class', pcls); }
+  }
+  // a pin's hover card shows the live reading
+  const lv = infoEl && !infoEl.hidden && infoEl.querySelector('.wi-level');
+  if (lv) lv.innerHTML = levelText(lv.dataset.dev, lv.dataset.side, lv.dataset.num);
+}
+function levelText(dev, side, num) {
+  if (!lastMeters[dev]) return 'Level: <span class="muted">no meter data from this device</span>';
+  const st = mstate.get(`${dev}|${side}|${num}`);
+  if (!st || st.t == null) return `Level: <span class="muted">no signal</span>${st && st.p > FLOOR ? ` · peak ${st.p.toFixed(1)} dB` : ''}`;
+  return `Level: <b>${st.t >= 0 ? 'CLIP 0' : st.t.toFixed(1)} dBFS</b> · peak ${st.p >= 0 ? 'CLIP' : `${st.p.toFixed(1)} dB`}`;
+}
+const levelLine = (dev, side, num) => (S.meters ? `<div class="wi-line wi-level" data-dev="${esc(dev)}" data-side="${side}" data-num="${num}">${levelText(dev, side, String(num))}</div>` : '');
 export const meterOf = (dev, side, num) => lastMeters[dev]?.[side]?.[num];
