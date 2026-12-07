@@ -1,4 +1,4 @@
-# Patchbay 0.3.0: real Dante network test
+# Patchbay 0.4.0: real Dante network test
 
 The Dante control code has so far only been tested against simulated devices and synthetic packets.
 This test checks it against real hardware, step by step, from safest to riskiest.
@@ -8,7 +8,7 @@ Write down how the devices are patched first (a screenshot of Dante Controller i
 
 ## Before you start
 
-1. Install `Patchbay_0.3.0_x64-setup.exe`.
+1. Install `Patchbay_0.4.0_x64-setup.exe`.
 2. Connect the PC to the Dante network (primary network port). Dante Controller can stay open alongside it.
 3. Start Patchbay. If Windows Firewall asks, choose **Allow** for private networks. Without that, discovery and control replies are blocked.
 4. A fresh install starts in **read-only mode** (orange READ-ONLY badge in the toolbar). Patchbay will only watch the network until you turn that off.
@@ -47,6 +47,20 @@ Go to **⚙ Network**, untick **Read-only mode** and save. Make sure the toolbar
 | 2.5 | Switch to **Offline design**, change 2–3 wires, **Send to network** | The review lists exactly those changes. After sending, the network matches. |
 | 2.6 | Save a **routing snapshot**, change a few routes, click the snapshot | The review lists the changes. Recalling puts the routing back. |
 | 2.7 | Patch across devices from different manufacturers if you have them | Same results as 2.1 |
+| 2.8 | Turn on **✔ Confirm**, drag a wire | A review appears first; Cancel sends nothing, OK routes it |
+| 2.9 | Lock a device (right-click → Lock), then try to change one of its inputs | Patchbay refuses with a 🔒 message; Dante Controller shows no change |
+
+## Stage 2b: choosing the clock leader (experimental — brief audio dropout expected)
+
+Do this when a short dropout is acceptable. Note which device Dante Controller shows with **Preferred Leader** ticked before you start.
+
+| # | Action | Expected |
+|---|---|---|
+| 2b.1 | Click the **Clock leader** chip | The **Preferred Leader** column shows *set*/*off* for each device (or *unknown* if a device does not report it) |
+| 2b.2 | **★ Make leader** on a device that is not the leader, confirm | Toast says it is now Preferred Leader. Within a few seconds the chip names that device with ★, and Dante Controller's Clock Status agrees. |
+| 2b.3 | **Clear** on that device, then **Make leader** on the original one | Back to how it was |
+
+If the toast says the device **did not confirm** the change, the event log and **Export diagnostics** hold what's needed to fix it — please send the diagnostics file.
 
 ## Stage 3: renaming (riskiest — use a spare device)
 

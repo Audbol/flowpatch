@@ -48,6 +48,7 @@ impl SimDriver {
             encoding: Some(24),
             diag: None,
             clock: vec![],
+            preferred_leader: Some(*name == "FOH-CONSOLE"),
             tx: (1..=*ntx).map(|k| TxCh { num: k, name: format!("{tp} {k}") }).collect(),
             rx: (1..=*nrx).map(|k| rx(k, format!("{rp} {k}"))).collect(),
         }).collect();
@@ -184,6 +185,15 @@ impl Driver for SimDriver {
         if changed { (self.inner.notify)(); }
     }
 
+    fn set_preferred_leader(&self, name: &str, on: bool) -> Result<bool, String> {
+        {
+            let mut devs = self.inner.devs.lock().unwrap();
+            devs.iter_mut().find(|d| d.name == name).ok_or("unknown device")?.preferred_leader = Some(on);
+        }
+        (self.inner.notify)();
+        Ok(true)
+    }
+
     fn set_online(&self, name: &str, online: bool) -> Result<(), String> {
         {
             let mut devs = self.inner.devs.lock().unwrap();
@@ -203,7 +213,8 @@ impl Driver for SimDriver {
 /// online device with the lowest clock id (here: name) wins, as Dante would by MAC address.
 fn sim_leader(devs: &[Device]) -> Option<String> {
     let online: Vec<&Device> = devs.iter().filter(|d| d.online).collect();
-    online.iter().find(|d| d.name == "FOH-CONSOLE").or_else(|| online.iter().min_by(|a, b| a.ip.cmp(&b.ip))).map(|d| d.name.clone())
+    let lowest = |v: Vec<&&Device>| v.into_iter().min_by(|a, b| a.ip.cmp(&b.ip)).map(|d| d.name.clone());
+    lowest(online.iter().filter(|d| d.preferred_leader == Some(true)).collect()).or_else(|| lowest(online.iter().collect()))
 }
 
 fn sim_clock(d: &Device, leader: bool) -> ClockInfo {
@@ -214,8 +225,8 @@ fn sim_clock(d: &Device, leader: bool) -> ClockInfo {
         domain: "_DFLT".into(),
         clock_id: format!("00:1d:c1:00:00:{last:02x}"),
         grandmaster: None,
-        preferred: leader && d.name == "FOH-CONSOLE",
-        stratum: leader.then_some(if d.name == "FOH-CONSOLE" { 1 } else { 254 }),
+        preferred: leader && d.preferred_leader == Some(true),
+        stratum: leader.then_some(if d.preferred_leader == Some(true) { 1 } else { 254 }),
         priority1: None,
         sync_interval_ms: leader.then_some(250.0),
         last_heard_ms: crate::model::now_ms(),

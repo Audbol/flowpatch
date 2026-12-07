@@ -15,6 +15,7 @@
     'POST /api/refresh': () => invoke('refresh').then(() => ({ ok: true })),
     'POST /api/rename-device': (b) => invoke('rename_device', { old: b.old, new: b.new }).then(() => ({ ok: true })),
     'POST /api/rename-channel': (b) => invoke('rename_channel', { device: b.device, side: b.side, num: Number(b.num), name: b.name }).then(() => ({ ok: true })),
+    'POST /api/clock-preferred': (b) => invoke('clock_preferred', { name: b.name, on: !!b.on }),
     'POST /api/sim/online': (b) => invoke('sim_online', { name: b.name, online: !!b.online }).then(() => ({ ok: true })),
   };
   const realFetch = window.fetch.bind(window);

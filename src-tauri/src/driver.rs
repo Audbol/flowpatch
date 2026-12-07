@@ -45,6 +45,10 @@ pub trait Driver: Send + Sync {
     fn clock_listening(&self) -> bool { false }
     /// Re-check subscription status after another driver's devices changed.
     fn reresolve(&self) {}
+    /// Set or clear Dante "Preferred Leader". Ok(true) when the device confirmed it.
+    fn set_preferred_leader(&self, _name: &str, _on: bool) -> Result<bool, String> {
+        Err("This device type cannot change clock settings".into())
+    }
     fn set_online(&self, _name: &str, _online: bool) -> Result<(), String> {
         Err("Only simulated devices can be taken offline".into())
     }

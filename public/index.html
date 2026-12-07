@@ -5,6 +5,10 @@
 <title>Patchbay — Dante routing designer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <link rel="stylesheet" href="style.css">
+<script>/* theme before first paint: no light flash in dark mode */
+(function () { var t = localStorage.getItem('patchbay.theme') || 'auto';
+  document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'; })();
+</script>
 </head>
 <body>
 <header class="toolbar">
@@ -22,6 +26,8 @@
   <div class="seg" id="mode-seg" title="Live: every wire is sent to the network immediately. Offline: edit freely, then Send.">
     <button data-mode="live">● Live</button><button data-mode="offline">Offline design</button>
   </div>
+  <button id="confirm-toggle" class="toggle-btn" title="Confirmation mode">✔ Confirm</button>
+  <button id="theme-toggle" title="Theme">◐ Auto</button>
   <div class="tb-group" id="offline-tools">
     <button data-cmd="send" class="primary" title="Compare design with the network and apply differences">Send to network <span class="badge" id="diff-badge">0</span></button>
     <button data-cmd="retrieve" title="Replace design routing with what is on the network now">Retrieve</button>

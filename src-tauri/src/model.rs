@@ -42,6 +42,8 @@ pub struct Device {
     pub diag: Option<DeviceDiag>,
     /// Clock role(s) heard on PTP: Dante (v1) first, then AES67 (v2). Empty = not heard.
     pub clock: Vec<ClockInfo>,
+    /// Dante "Preferred Leader" setting as last read from the device (None = unknown).
+    pub preferred_leader: Option<bool>,
     pub tx: Vec<TxCh>,
     pub rx: Vec<RxCh>,
 }

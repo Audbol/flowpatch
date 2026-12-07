@@ -1,5 +1,5 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName } from './state.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked } from './state.js';
 import { initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, zoomToFit, zoomBy, autoArrange, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
@@ -130,7 +130,7 @@ function setMode(m, silent) {
 }
 
 function setView(v) {
-  S.view = v;
+  S.view = v; emit('set-view', v);
   $('#canvas').style.display = v === 'canvas' ? '' : 'none';
   $('#matrix').hidden = v !== 'matrix';
   document.body.classList.toggle('view-matrix', v === 'matrix');
@@ -150,7 +150,9 @@ function renderChrome() {
   const online = S.net.devices.filter((d) => d.online).length;
   $('#conn').textContent = S.connected ? `${online} device${online === 1 ? '' : 's'} online · ${S.net.drivers.join(' + ') || '—'}` : 'server disconnected';
   $('#conn').className = `conn ${S.connected ? 'ok' : 'bad'}`;
-  $('#status-mode').textContent = S.mode === 'live' ? 'LIVE — changes apply immediately' : `OFFLINE — ${n} change${n === 1 ? '' : 's'} pending`;
+  $('#status-mode').textContent = S.mode === 'live' ? (S.confirm ? 'LIVE — changes need your confirmation' : 'LIVE — changes apply immediately') : `OFFLINE — ${n} change${n === 1 ? '' : 's'} pending`;
+  $('#confirm-toggle').classList.toggle('active', S.confirm);
+  $('#confirm-toggle').title = S.confirm ? 'Confirmation mode is ON: every live routing change is shown for your approval before it is sent. Click to turn off.' : 'Confirmation mode is off: live routing changes are sent immediately. Click to require confirmation.';
   $('#status-mode').className = S.mode === 'live' ? 'live' : 'off';
   $('#ro-badge').hidden = !S.net.readOnly;
   $('#empty-hint').hidden = !(S.view === 'canvas' && !S.design.objects.length);
@@ -198,11 +200,43 @@ function showClockDialog() {
   modal(`<h3>Clock status</h3>
     ${!s.listening ? '<p class="warn">Patchbay could not listen for clock (PTP) messages, so roles below may be missing. See the event log.</p>' : ''}
     ${s.split ? `<p class="warn">More than one Dante clock leader: ${s.split.map((l) => esc(leaderName(l))).join(', ')}. Devices following different leaders will drift apart. Check cabling, VLANs and switch settings.</p>` : ''}
-    <div class="difftab"><table><tr><th>Device</th><th>Role</th><th>Preferred</th><th>Clock ID</th><th>PTP</th></tr>
-    ${rows.map(({ d, c }) => `<tr><td>${esc(d.name)}</td><td>${c ? (c.role === 'leader' ? '<b>Leader</b>' : 'Follower') : '<span class="muted">not heard</span>'}</td><td>${c?.role === 'leader' ? (c.preferred ? '★ yes' : 'no') : ''}</td><td class="muted">${esc(c?.clockId || '')}</td><td class="muted">${c ? (c.ptpVersion === 1 ? 'v1 (Dante)' : `v2 (AES67) d${esc(c.domain)}`) : ''}</td></tr>`).join('')}
-    ${extra.map((l) => `<tr><td>${esc(l.ip)} <span class="muted">(not a discovered device)</span></td><td><b>Leader</b></td><td>${l.info.preferred ? '★ yes' : 'no'}</td><td class="muted">${esc(l.info.clockId)}</td><td class="muted">v${l.info.ptpVersion}</td></tr>`).join('')}
+    <div class="difftab"><table class="clocktab"><tr><th>Device</th><th>Role</th><th>Preferred Leader</th><th>Clock ID</th><th>PTP</th><th></th></tr>
+    ${rows.map(({ d, c }) => `<tr><td>${esc(d.name)}</td><td>${c ? (c.role === 'leader' ? '<b>Leader</b>' : 'Follower') : '<span class="muted">not heard</span>'}</td><td>${prefText(d, c)}</td><td class="muted">${esc(c?.clockId || '')}</td><td class="muted">${c ? (c.ptpVersion === 1 ? 'v1 (Dante)' : `v2 (AES67) d${esc(c.domain)}`) : ''}</td>
+      <td>${d.preferredLeader === true ? `<button class="mini" data-clk="clear" data-dev="${esc(d.name)}">Clear</button>` : `<button class="mini" data-clk="lead" data-dev="${esc(d.name)}" title="Set Preferred Leader on this device and clear it elsewhere">★ Make leader</button>`}</td></tr>`).join('')}
+    ${extra.map((l) => `<tr><td>${esc(l.ip)} <span class="muted">(not a discovered device)</span></td><td><b>Leader</b></td><td>${l.info.preferred ? '★ yes' : 'no'}</td><td class="muted">${esc(l.info.clockId)}</td><td class="muted">v${l.info.ptpVersion}</td><td></td></tr>`).join('')}
     </table></div>
-    <p class="muted">Patchbay listens to the clock (PTP) traffic only; it does not change clock settings. "Preferred" means the leader has Preferred Leader set. Followers are shown once they have sent a delay request, which can take up to a minute after start-up.</p>`, null);
+    <p class="muted">Roles come from listening to clock (PTP) traffic. <b>Make leader</b> sets Dante's <i>Preferred Leader</i> on that device and clears it on the others, so the election picks it (among several preferred devices, the lowest MAC address wins). Followers appear once they have sent a delay request, which can take up to a minute after start-up.</p>`, null);
+}
+const prefText = (d, c) => (d.preferredLeader === true ? '★ set' : d.preferredLeader === false ? 'off' : c?.role === 'leader' ? (c.preferred ? '★ set' : 'off') : '<span class="muted">unknown</span>');
+
+// ---------- choosing the clock leader (Dante "Preferred Leader") ----------
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-clk]'); if (!b) return;
+  if (b.dataset.clk === 'lead') chooseLeader(b.dataset.dev);
+  else setPreferred(b.dataset.dev, false);
+});
+async function setPreferred(name, on, quiet) {
+  try {
+    const r = await api('/api/clock-preferred', { name, on });
+    if (!quiet) toast(r.verified ? `${on ? 'Set' : 'Cleared'} Preferred Leader on ${name}` : `Sent to ${name}, but it did not confirm the change. Watch the clock status.`, r.verified ? 'info' : 'error');
+    return r;
+  } catch (err) { toast(`${name}: ${err.message}`, 'error'); return null; }
+}
+function chooseLeader(name) {
+  if (S.net.readOnly) { toast(READ_ONLY_MSG, 'error'); return; }
+  const d = netDevice(name);
+  const others = S.net.devices.filter((x) => x.online && x.name !== name && x.preferredLeader === true).map((x) => x.name);
+  const dante = d?.driver === 'dante';
+  modal(`<h3>Make ${esc(name)} the clock leader?</h3>
+    <p>Sets <b>Preferred Leader</b> on ${esc(name)}${others.length ? ` and clears it on ${others.map(esc).join(', ')}` : ''}. Every device then re-synchronises to the new leader: <b>expect a short audio dropout</b>.</p>
+    ${S.net.devices.some((x) => x.online && x.preferredLeader == null) ? '<p class="muted">Some devices did not report their Preferred Leader setting. If one of them has it set, the election may still pick it.</p>' : ''}
+    ${dante ? '<p class="warn">Experimental on real hardware: this clock-settings command follows the open-source netaudio project and has not been verified on your devices yet. Patchbay reads the setting back to confirm it.</p>' : ''}`,
+  'Make leader', async () => {
+    const r = await setPreferred(name, true, true);
+    if (!r) return;
+    for (const o of others) await setPreferred(o, false, true);
+    toast(r.verified ? `${name} is now Preferred Leader. The clock election takes a few seconds.` : `Sent to ${name}, but it did not confirm the change. Watch the clock status.`, r.verified ? 'info' : 'error');
+  });
 }
 
 // ---------- object browser ----------
@@ -215,7 +249,7 @@ function renderDevList() {
   $('#dev-list').innerHTML = list.map((d) => `
     <li draggable="true" data-dev="${esc(d.name)}" class="${placed.has(d.name) ? 'placed' : ''}" title="Drag onto the canvas, or double-click">
       <span class="dot ${!d.present ? 'missing' : d.online ? (d.error ? 'err' : 'on') : 'off'}"></span>
-      <span class="dn">${esc(d.name)}<small>${clockBadge(d)}${esc(d.model || d.ip || '')}</small></span>
+      <span class="dn">${isLocked(d.name) ? '<span class="lk" title="Locked">🔒</span>' : ''}${esc(d.name)}<small>${clockBadge(d)}${esc(d.model || d.ip || '')}</small></span>
       <span class="io">${d.rx.length}×${d.tx.length}</span>
     </li>`).join('') || '<li class="none">No devices found yet.<br><small>Check that this PC is on the Dante network, or start with <code>--sim</code>.</small></li>';
 }
@@ -258,7 +292,7 @@ function designProps() {
 function deviceProps(name, o) {
   const d = deviceInfo(name);
   const canWrite = d.present && d.online && !S.net.readOnly;
-  const pen = (side, c) => (canWrite ? `<button class="pen" data-pcmd="ren-ch" data-dev="${esc(name)}" data-side="${side}" data-num="${c.num}" title="Rename channel on the network">✎</button>` : '');
+  const pen = (side, c) => (canWrite && !isLocked(name) ? `<button class="pen" data-pcmd="ren-ch" data-dev="${esc(name)}" data-side="${side}" data-num="${c.num}" title="Rename channel on the network">✎</button>` : '');
   const routes = effectiveRoutes();
   const rows = d.rx.map((c) => {
     const r = routes.get(rkey(name, c.num));
@@ -281,14 +315,18 @@ function deviceProps(name, o) {
   const ck = clockOf(d);
   const clockHtml = d.present && d.online ? `<h4>Clock</h4><dl class="kv">
       <dt>Role</dt><dd>${ck ? (ck.role === 'leader' ? `<b>Leader</b>${ck.preferred ? ' ★ preferred' : ''}` : 'Follower') : '<span class="muted">Not heard yet</span>'}</dd>
+      <dt>Preferred Leader</dt><dd>${prefText(d, ck)}</dd>
       ${ck ? `<dt>Protocol</dt><dd>${ck.ptpVersion === 1 ? 'Dante (PTPv1)' : `AES67 (PTPv2, domain ${esc(ck.domain)})`}</dd>
       <dt>Clock ID</dt><dd>${esc(ck.clockId)}</dd>
       ${ck.role === 'leader' && ck.stratum != null ? `<dt>Stratum</dt><dd>${ck.stratum}</dd>` : ''}
       ${ck.syncIntervalMs ? `<dt>Sync interval</dt><dd>${ck.syncIntervalMs} ms</dd>` : ''}
       ${(d.clock || []).length > 1 ? `<dt>Also</dt><dd>${d.clock.filter((x) => x !== ck).map((x) => `${x.role} on PTPv${x.ptpVersion}`).join(', ')}</dd>` : ''}` : ''}
-    </dl>` : '';
+    </dl>
+    ${d.preferredLeader === true ? `<button class="wide" data-clk="clear" data-dev="${esc(name)}"${S.net.readOnly ? ' disabled' : ''}>Clear Preferred Leader</button>`
+      : `<button class="wide" data-clk="lead" data-dev="${esc(name)}"${S.net.readOnly ? ' disabled title="Read-only mode is on"' : ''}>★ Make clock leader…</button>`}` : '';
   return `
     <div class="dev-head"><span class="dot ${!d.present ? 'missing' : d.online ? 'on' : 'off'}"></span><b>${esc(name)}</b>${clockBadge(d)}</div>
+    <button class="wide lock-btn${isLocked(name) ? ' active' : ''}" data-pcmd="lock" data-dev="${esc(name)}" title="A locked device's inputs can't be re-routed or disconnected, it can't be renamed, and its block can't be moved or removed. Saved with the design.">${isLocked(name) ? '🔒 Locked — click to unlock' : '🔓 Lock device'}</button>
     ${o ? `<label>Canvas label<input data-prop="label" value="${esc(o.label || '')}" placeholder="${esc(name)}"></label>` : ''}
     <dl class="kv">
       <dt>Status</dt><dd>${!d.present ? 'Not on network' : d.online ? (d.error ? `Error: ${esc(d.error)}` : 'Online') : 'Offline'}</dd>
@@ -303,7 +341,7 @@ function deviceProps(name, o) {
     </dl>
     ${clockHtml}
     ${o ? '' : `<button class="wide" data-pcmd="place" data-dev="${esc(name)}">Place on canvas</button>`}
-    ${canWrite ? `<button class="wide" data-pcmd="ren-dev" data-dev="${esc(name)}">Rename device on network…</button>` : ''}
+    ${canWrite && !isLocked(name) ? `<button class="wide" data-pcmd="ren-dev" data-dev="${esc(name)}">Rename device on network…</button>` : ''}
     ${isSim ? `<button class="wide" data-pcmd="sim-online" data-dev="${esc(name)}" data-on="${d.online ? 0 : 1}">${d.online ? 'Simulate going offline' : 'Bring back online'}</button>` : ''}
     ${d.rx.length ? `<h4>Receive channels</h4><table class="chtab"><tr><th>#</th><th>Name</th><th>Source</th></tr>${rows}</table>` : ''}
     ${d.tx.length ? `<h4>Transmit channels</h4><table class="chtab"><tr><th>#</th><th>Name</th><th>Feeds</th></tr>${subs}</table>` : ''}
@@ -333,6 +371,7 @@ $('#props').addEventListener('input', (e) => {
 $('#props').addEventListener('click', (e) => {
   const b = e.target.closest('[data-pcmd]'); if (!b) return;
   if (b.dataset.pcmd === 'del') deleteSelection();
+  if (b.dataset.pcmd === 'lock') { setLocked([b.dataset.dev], !isLocked(b.dataset.dev)); renderProps(); renderChrome(); }
   if (b.dataset.pcmd === 'place') { setView('canvas'); addDevice(b.dataset.dev); }
   if (b.dataset.pcmd === 'sim-online') api('/api/sim/online', { name: b.dataset.dev, online: b.dataset.on === '1' });
   if (b.dataset.pcmd === 'ren-dev') renameDeviceDialog(b.dataset.dev);
@@ -352,6 +391,10 @@ function showContextMenu({ x, y, hit, world }) {
     const o = S.design.objects.find((q) => q.id === hit.id);
     if (!S.sel.objects.has(o.id)) { S.sel.objects = new Set([o.id]); render(); renderProps(); }
     if (o.type === 'device') {
+      const devs = [...S.sel.objects].map((id) => S.design.objects.find((q) => q.id === id)).filter((q) => q?.type === 'device').map((q) => q.device);
+      const lockAll = !devs.every(isLocked);
+      items.push([`${lockAll ? '🔒 Lock' : '🔓 Unlock'}${devs.length > 1 ? ` ${devs.length} devices` : ' device'}`, () => { setLocked(devs, lockAll); renderProps(); renderChrome(); }]);
+      items.push(null);
       items.push(['Rename label…', () => editLabel(o)]);
       items.push(['Disconnect all inputs', () => disconnectDevice(o.device, 'rx')]);
       items.push(['Disconnect all outputs', () => disconnectDevice(o.device, 'tx')]);
@@ -446,6 +489,8 @@ $('#page-tabs').addEventListener('contextmenu', (e) => {
     ['Rename page…', () => renamePage(i)],
     ['Move left', () => movePage(i, -1), i > 0], ['Move right', () => movePage(i, 1), i < n - 1], null,
     ['Delete page', () => {
+      const lk = S.design.pages[i].objects.filter((o) => o.type === 'device' && isLocked(o.device));
+      if (lk.length) { toast(`🔒 This page holds locked devices: ${lk.map((o) => o.device).join(', ')}`, 'error'); return; }
       const cnt = S.design.pages[i].objects.length;
       if (cnt && !confirm(`Delete page "${S.design.pages[i].name}" and its ${cnt} object(s)? Routing is not changed.`)) return;
       deletePage(i);
@@ -474,7 +519,7 @@ function pickSource(rxName) {
     const t0 = Number($('#pk-tx').value) - 1, r0 = Number($('#pk-rx').value) - 1, n = Number($('#pk-n').value);
     const changes = [];
     for (let i = 0; i < n; i++) { const tc = tx.tx[t0 + i], rc = rx.rx[r0 + i]; if (tc && rc) changes.push({ rxDevice: rxName, rxChannel: rc.num, txDevice: tx.name, txChannel: tc.name }); }
-    applyRoutes(changes); toast(`${changes.length} route(s) made`);
+    setTimeout(() => applyRoutes(changes).then((r) => { if (r !== false) toast(`${changes.length} route(s) made`); }), 0);
   });
 }
 
@@ -487,15 +532,73 @@ function editLabel(o) {
   setTimeout(() => { $('#lbl').focus(); $('#lbl').select(); }, 0);
 }
 
-function modal(html, okText, onOk) {
+function modal(html, okText, onOk, onCancel) {
   const m = $('#modal');
-  m.innerHTML = `<div class="dialog">${html}<div class="actions"><button data-m="cancel">Cancel</button>${okText ? `<button class="primary" data-m="ok">${esc(okText)}</button>` : ''}</div></div>`;
+  m.innerHTML = `<div class="dialog">${html}<div class="actions"><button data-m="cancel">${okText ? 'Cancel' : 'Close'}</button>${okText ? `<button class="primary" data-m="ok">${esc(okText)}</button>` : ''}</div></div>`;
   m.hidden = false;
-  const close = () => { m.hidden = true; m.innerHTML = ''; document.removeEventListener('keydown', key, true); };
-  const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); e.stopPropagation(); onOk && onOk(); close(); } };
+  let ok = false;
+  const close = () => { m.hidden = true; m.innerHTML = ''; document.removeEventListener('keydown', key, true); if (!ok && onCancel) onCancel(); };
+  const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); e.stopPropagation(); if (onOk && onOk() === false) return; ok = true; close(); } };
   document.addEventListener('keydown', key, true);
-  m.onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b) return; if (b.dataset.m === 'ok' && onOk && onOk() === false) return; close(); };
+  m.onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b) return; if (b.dataset.m === 'ok') { if (onOk && onOk() === false) return; ok = true; } close(); };
+  m.querySelector('[data-m="ok"]')?.focus();
 }
+
+// ---------- confirmation mode ----------
+// ---------- theme: Auto (follows the system) / Light / Dark ----------
+const THEMES = ['auto', 'light', 'dark'];
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = localStorage.getItem('patchbay.theme') || 'auto';
+  document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && darkMq.matches) ? 'dark' : 'light';
+  const b = $('#theme-toggle');
+  if (b) { b.textContent = { auto: '◐ Auto', light: '☀ Light', dark: '☾ Dark' }[t]; b.title = `Theme: ${t === 'auto' ? 'follows the system setting' : t}. Click to change.`; }
+}
+$('#theme-toggle').addEventListener('click', () => {
+  const t = localStorage.getItem('patchbay.theme') || 'auto';
+  localStorage.setItem('patchbay.theme', THEMES[(THEMES.indexOf(t) + 1) % 3]);
+  applyTheme(); render();
+});
+darkMq.addEventListener?.('change', () => { applyTheme(); render(); });
+applyTheme();
+
+S.confirm = localStorage.getItem('patchbay.confirm') === '1';
+function setConfirm(on) {
+  S.confirm = on; localStorage.setItem('patchbay.confirm', on ? '1' : '0');
+  toast(on ? 'Confirmation mode on: live routing changes are shown for approval first' : 'Confirmation mode off');
+  renderChrome();
+}
+$('#confirm-toggle').addEventListener('click', () => setConfirm(!S.confirm));
+
+const chanName = (dev, side, num) => (deviceInfo(dev)[side] || []).find((c) => c.num === num)?.name || '';
+/** Summary line such as "4 channels from STAGEBOX-A into FOH-CONSOLE". */
+function changeSummary(changes) {
+  const adds = changes.filter((c) => c.txDevice), clears = changes.filter((c) => !c.txDevice);
+  const pairs = new Map();
+  for (const c of adds) { const k = `${c.txDevice} → ${c.rxDevice}`; pairs.set(k, (pairs.get(k) || 0) + 1); }
+  const parts = [...pairs].map(([k, n]) => { const [a, b] = k.split(' → '); return `<b>${n}</b> channel${n > 1 ? 's' : ''} from <b>${esc(a)}</b> into <b>${esc(b)}</b>`; });
+  if (clears.length) parts.push(`disconnect <b>${clears.length}</b> input${clears.length > 1 ? 's' : ''} on <b>${esc([...new Set(clears.map((c) => c.rxDevice))].join(', '))}</b>`);
+  return parts.join('; ');
+}
+setConfirmHook((changes, why) => new Promise((resolve) => {
+  const rows = changes.map((c) => {
+    const now = liveRoute(c.rxDevice, c.rxChannel);
+    const replaces = c.txDevice && now && (now.txDevice !== c.txDevice || now.txChannel !== c.txChannel);
+    return `<tr class="${!c.txDevice ? 'clear' : replaces ? 'replace' : ''}">
+      <td>${c.txDevice ? `${esc(c.txDevice)} · <b>${esc(c.txChannel)}</b>` : '<i>nothing</i>'}</td>
+      <td class="arrow">→</td>
+      <td>${esc(c.rxDevice)} · ${c.rxChannel} <b>${esc(chanName(c.rxDevice, 'rx', c.rxChannel))}</b></td>
+      <td class="muted">${now ? `${replaces || !c.txDevice ? 'was' : 'already'} ${esc(now.txChannel)}@${esc(now.txDevice)}` : 'was unused'}</td></tr>`;
+  }).join('');
+  const nRepl = changes.filter((c) => { const now = liveRoute(c.rxDevice, c.rxChannel); return c.txDevice && now && (now.txDevice !== c.txDevice || now.txChannel !== c.txChannel); }).length;
+  modal(`<h3>${why === 'undo' ? 'Confirm undo on the network' : 'Confirm routing change'}</h3>
+    <p>${changeSummary(changes)}.</p>
+    ${nRepl ? `<p class="warn">${nRepl} input${nRepl > 1 ? 's are' : ' is'} already in use and will be switched to the new source.</p>` : ''}
+    <div class="difftab confirm-tab"><table><tr><th>Source (TX)</th><th></th><th>Destination (RX)</th><th>Currently</th></tr>${rows}</table></div>
+    <p class="muted">Confirmation mode is on. Turn it off with the ✔ Confirm button in the toolbar.</p>`,
+  changes.some((c) => c.txDevice) ? `Route ${changes.length} channel${changes.length > 1 ? 's' : ''}` : `Disconnect ${changes.length}`,
+  () => resolve(true), () => resolve(false));
+}));
 
 // ---------- routing snapshots ----------
 /** Current routing of one receive channel: the network in Live mode, the design in Offline mode. */
@@ -536,31 +639,33 @@ function saveSnapshotDialog() {
   });
 }
 function snapshotChanges(sn) {
-  const changes = [], offline = new Set();
+  const changes = [], offline = new Set(), locked = new Set();
   for (const [k, want] of Object.entries(sn.routes)) {
     const [dev, num] = splitKey(k);
     if (S.mode === 'live' && !netDevice(dev)?.online) { offline.add(dev); continue; }
+    if (isLocked(dev)) { locked.add(dev); continue; }
     if (!deviceInfo(dev).rx.some((c) => c.num === num)) continue;
     const have = currentRoute(dev, num);
     if ((want?.txDevice || null) !== (have?.txDevice || null) || (want?.txChannel || null) !== (have?.txChannel || null)) {
       changes.push({ rxDevice: dev, rxChannel: num, rxName: deviceInfo(dev).rx.find((c) => c.num === num)?.name || '', txDevice: want?.txDevice || null, txChannel: want?.txChannel || null, from: have });
     }
   }
-  return { changes, offline: [...offline] };
+  return { changes, offline: [...offline], locked: [...locked] };
 }
 function recallSnapshot(i) {
   const sn = S.design.snapshots[i]; if (!sn) return;
   if (S.mode === 'live' && S.net.readOnly) { toast(READ_ONLY_MSG, 'error'); return; }
-  const { changes, offline } = snapshotChanges(sn);
+  const { changes, offline, locked } = snapshotChanges(sn);
   if (!changes.length) { toast(offline.length ? `Nothing to change on online devices. Not online: ${offline.join(', ')}` : `Routing already matches “${sn.name}”`); return; }
   const rows = changes.map((c) => `<tr><td>${esc(c.rxDevice)} · ${c.rxChannel} ${esc(c.rxName)}</td><td class="muted">${c.from ? esc(`${c.from.txChannel}@${c.from.txDevice}`) : '—'}</td><td>→</td><td>${c.txDevice ? esc(`${c.txChannel}@${c.txDevice}`) : '<i>clear</i>'}</td></tr>`).join('');
   const where = S.mode === 'live' ? 'on the network now' : 'in this offline design (use Send to network afterwards)';
   modal(`<h3>Recall “${esc(sn.name)}”</h3>
     <p>${changes.length} receive channel(s) on ${new Set(changes.map((c) => c.rxDevice)).size} device(s) will change ${where}.</p>
     ${offline.length ? `<p class="warn">Skipped (not online): ${offline.map(esc).join(', ')}</p>` : ''}
+    ${locked.length ? `<p class="warn">Skipped (🔒 locked): ${locked.map(esc).join(', ')}</p>` : ''}
     <div class="difftab"><table><tr><th>Receiver</th><th>Now</th><th></th><th>Snapshot</th></tr>${rows}</table></div>`,
   S.mode === 'live' ? 'Recall to network' : 'Recall into design', () => {
-    applyRoutes(changes.map(({ rxDevice, rxChannel, txDevice, txChannel }) => ({ rxDevice, rxChannel, txDevice, txChannel })));
+    applyRoutes(changes.map(({ rxDevice, rxChannel, txDevice, txChannel }) => ({ rxDevice, rxChannel, txDevice, txChannel })), { confirmed: true });
     toast(`Recalled “${sn.name}”: ${changes.length} change(s)`);
   });
 }
@@ -591,11 +696,13 @@ function showSendDialog() {
   if (S.net.readOnly) { toast(READ_ONLY_MSG, 'error'); return; }
   const diff = computeDiff();
   const skipped = [...placedDeviceNames()].filter((n) => !netDevice(n)?.online);
+  const lockedDevs = [...placedDeviceNames()].filter((n) => isLocked(n) && netDevice(n)?.online);
   if (!diff.length) { toast(skipped.length ? `Nothing to send. ${skipped.length} device(s) in the design are not online.` : 'Network already matches the design'); return; }
   const rows = diff.map((c) => `<tr><td>${esc(c.rxDevice)} · ${c.rxChannel} ${esc(c.rxName)}</td><td class="muted">${c.from ? esc(`${c.from.txChannel}@${c.from.txDevice}`) : '—'}</td><td>→</td><td>${c.txDevice ? esc(`${c.txChannel}@${c.txDevice}`) : '<i>clear</i>'}</td></tr>`).join('');
   modal(`<h3>Send design to network</h3>
     <p>${diff.length} receive channel(s) will change on ${new Set(diff.map((c) => c.rxDevice)).size} device(s).</p>
     ${skipped.length ? `<p class="warn">Skipped (not online): ${skipped.map(esc).join(', ')}</p>` : ''}
+    ${lockedDevs.length ? `<p class="warn">Skipped (🔒 locked): ${lockedDevs.map(esc).join(', ')}</p>` : ''}
     <div class="difftab"><table><tr><th>Receiver</th><th>Now</th><th></th><th>Design</th></tr>${rows}</table></div>`,
   'Send', () => {
     sendChanges(diff.map(({ rxDevice, rxChannel, txDevice, txChannel }) => ({ rxDevice, rxChannel, txDevice, txChannel }))).then((r) => {
@@ -683,6 +790,7 @@ function subscribersOf(device, channel) {
 }
 
 function renameDeviceDialog(name) {
+  if (isLocked(name)) { toast(`🔒 ${name} is locked. Unlock it to rename.`, "error"); return; }
   const subs = subscribersOf(name);
   const live = netDevice(name)?.driver === 'dante';
   modal(`<h3>Rename ${esc(name)} on the network</h3>

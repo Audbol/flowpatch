@@ -70,7 +70,6 @@ t('mDNS response parsing (PTR + SRV + A)', () => {
   assert.strictEqual(p.records[2].data, '192.168.1.50');
 });
 
-console.log(`\n${n} tests passed`);
 
 const PTP = require('../lib/ptp');
 t('PTPv1 Sync captured from a real Dante leader', () => {
@@ -85,3 +84,23 @@ t('PTPv1 Sync captured from a real Dante leader', () => {
   assert.strictEqual(tr.info('10.0.0.6')[0].role, 'follower');
   assert.strictEqual(tr.leaders().length, 1);
 });
+
+// Preferred Leader (clock settings, UDP 8700): layout from netaudio-core commands/clock.rs
+t('clock control request and status layout', () => {
+  const { buildClockControl, parseClockStatus } = require('../lib/dante-clock');
+  const p = buildClockControl(0x0734, 7, true);
+  assert.equal(p.length, 64);
+  assert.deepEqual([...p.subarray(0, 6)], [0xff, 0xff, 0, 64, 0, 7]);
+  assert.equal(p.subarray(16, 24).toString('latin1'), 'Audinate');
+  assert.deepEqual([...p.subarray(24, 28)], [0x07, 0x34, 0x00, 0x21]);
+  assert.deepEqual([...p.subarray(32, 34)], [0, 2]);
+  assert.equal(p[36], 1);
+  assert.equal(buildClockControl(0x073a, 1).length, 92);
+  const st = Buffer.from(buildClockControl(0x0734, 1));
+  st.writeUInt16BE(0x0020, 26); st[38] = 1; st[39] = 3;
+  assert.deepEqual(parseClockStatus(st), { revision: 0x0734, preferred: true, stratum: 3, capabilities: null, flags: null, canPrefer: true, preferLocked: false });
+  assert.equal(parseClockStatus(buildClockControl(0x0734, 1)), null);
+});
+
+console.log(`
+${n} tests passed`);

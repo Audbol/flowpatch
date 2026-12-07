@@ -4,6 +4,7 @@ export const S = {
   net: { devices: [], drivers: [], interfaces: [] },
   design: newDesign(),
   mode: 'live',          // 'live' = edits go straight to the network; 'offline' = edit design, then Send
+  confirm: false,        // confirmation mode: every live routing change is shown and must be confirmed first
   view: 'canvas',        // 'canvas' | 'matrix'
   sel: { objects: new Set(), wire: null, pins: [] }, // pins: [{obj, side, num}]
   logs: [],
@@ -19,7 +20,7 @@ export function newPage(name) { return { id: Math.random().toString(36).slice(2,
 
 /** Design format v2: several canvas pages share one routing table. */
 export function newDesign() {
-  return withPageAccessors({ format: 'patchbay-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [] });
+  return withPageAccessors({ format: 'patchbay-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {} });
 }
 
 /** design.objects / design.view always mean "the current page" (not saved: non-enumerable). */
@@ -28,6 +29,24 @@ function withPageAccessors(d) {
   Object.defineProperty(d, 'objects', { get: () => cur().objects, set: (v) => { cur().objects = v; }, enumerable: false, configurable: true });
   Object.defineProperty(d, 'view', { get: () => cur().view, set: (v) => { cur().view = v; }, enumerable: false, configurable: true });
   return d;
+}
+
+// ---------- device locks ----------
+// A locked device's inputs cannot be re-routed or disconnected, it cannot be renamed, and its blocks stay put.
+// Locks belong to the design (saved with it), not to the device: Dante's own PIN lock is not available to Patchbay.
+export const isLocked = (name) => !!S.design.locks?.[name];
+export function setLocked(names, on) {
+  S.design.locks ||= {};
+  for (const n of names) { if (on) S.design.locks[n] = true; else delete S.design.locks[n]; }
+  changed();
+}
+/** Objects on the current page that may not move or be removed. */
+export const objLocked = (o) => o?.type === 'device' && isLocked(o.device);
+/** Drops changes to locked receivers, with a toast naming them. */
+export function withoutLocked(changes) {
+  const blocked = new Set(changes.filter((c) => isLocked(c.rxDevice)).map((c) => c.rxDevice));
+  if (blocked.size) toast(`🔒 Locked, not changed: ${[...blocked].join(', ')}. Unlock the device to change its inputs.`, 'error');
+  return blocked.size ? changes.filter((c) => !blocked.has(c.rxDevice)) : changes;
 }
 
 // ---------- pages ----------
@@ -139,7 +158,7 @@ export function computeDiff() {
       const want = S.design.routes[rkey(name, c.num)] || null;
       const have = c.txDevice ? { txDevice: c.txDevice, txChannel: c.txChannel } : null;
       const differs = (want?.txDevice || null) !== (have?.txDevice || null) || (want?.txChannel || null) !== (have?.txChannel || null);
-      if (differs) changes.push({ rxDevice: name, rxChannel: c.num, rxName: c.name, txDevice: want?.txDevice || null, txChannel: want?.txChannel || null, from: have });
+      if (differs && !isLocked(name)) changes.push({ rxDevice: name, rxChannel: c.num, rxName: c.name, txDevice: want?.txDevice || null, txChannel: want?.txChannel || null, from: have });
     }
   }
   return changes;
@@ -151,23 +170,45 @@ export function checkpoint() {
   S.history.push(snap()); if (S.history.length > 200) S.history.shift();
   S.future = [];
 }
-export function undo() { if (!S.history.length) return; S.future.push(snap()); restore(S.history.pop()); }
-export function redo() { if (!S.future.length) return; S.history.push(snap()); restore(S.future.pop()); }
+export async function undo() {
+  if (!S.history.length) return;
+  if (!(await confirmRestore(S.history[S.history.length - 1]))) return;
+  S.future.push(snap()); restore(S.history.pop());
+}
+export async function redo() {
+  if (!S.future.length) return;
+  if (!(await confirmRestore(S.future[S.future.length - 1]))) return;
+  S.history.push(snap()); restore(S.future.pop());
+}
+/** Routing changes between two route tables. */
+function routeDiff(prev, next) {
+  const changes = [];
+  for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+    const a = prev[k], b = next[k];
+    if ((a?.txDevice) !== (b?.txDevice) || (a?.txChannel) !== (b?.txChannel)) {
+      const [dev, num] = splitKey(k);
+      changes.push({ rxDevice: dev, rxChannel: num, txDevice: b?.txDevice || null, txChannel: b?.txChannel || null });
+    }
+  }
+  return changes;
+}
+/** In confirmation mode, an undo/redo that would change live routing asks first. */
+async function confirmRestore(s) {
+  if (!needsConfirm()) return true;
+  const changes = routeDiff(S.design.routes, JSON.parse(s).routes).filter((c) => netDevice(c.rxDevice)?.online && !isLocked(c.rxDevice));
+  return !changes.length || (await confirmHook(changes, 'undo'));
+}
 function restore(s) {
   const prev = S.design.routes;
   const v = JSON.parse(s);
+  for (const k of new Set([...Object.keys(prev), ...Object.keys(v.routes)])) {
+    if (!isLocked(splitKey(k)[0])) continue;
+    if (prev[k]) v.routes[k] = prev[k]; else delete v.routes[k];
+  }
   S.design.pages = v.pages; S.design.page = Math.min(v.page, v.pages.length - 1); S.design.routes = v.routes; S.design.snapshots = v.snapshots || [];
   if (S.mode === 'live') {
     // push any routing difference the undo introduced back to the network
-    const changes = [];
-    const keys = new Set([...Object.keys(prev), ...Object.keys(v.routes)]);
-    for (const k of keys) {
-      const a = prev[k], b = v.routes[k];
-      if ((a?.txDevice) !== (b?.txDevice) || (a?.txChannel) !== (b?.txChannel)) {
-        const [dev, num] = splitKey(k);
-        changes.push({ rxDevice: dev, rxChannel: num, txDevice: b?.txDevice || null, txChannel: b?.txChannel || null });
-      }
-    }
+    const changes = routeDiff(prev, v.routes);
     if (changes.length) sendChanges(changes);
   }
   S.sel.objects.clear(); S.sel.wire = null;
@@ -178,9 +219,21 @@ function restore(s) {
 /** changes: [{rxDevice, rxChannel, txDevice|null, txChannel|null}] */
 export const READ_ONLY_MSG = 'Read-only mode is on: Patchbay will not change the network.';
 
-export async function applyRoutes(changes, { record = true } = {}) {
+// Confirmation mode: the app shell registers a dialog that resolves true (go ahead) or false.
+let confirmHook = null;
+export function setConfirmHook(fn) { confirmHook = fn; }
+const needsConfirm = () => S.confirm && S.mode === 'live' && !!confirmHook;
+
+/** opts.confirmed: the caller already showed the user a review of these exact changes. Returns false if cancelled. */
+export async function applyRoutes(changes, { record = true, confirmed = false } = {}) {
   if (!changes.length) return;
-  if (S.mode === 'live' && S.net.readOnly) { toast(READ_ONLY_MSG, 'error'); return; }
+  changes = withoutLocked(changes);
+  if (!changes.length) { emit('render'); return false; }
+  if (S.mode === 'live' && S.net.readOnly) { toast(READ_ONLY_MSG, 'error'); return false; }
+  if (!confirmed && needsConfirm()) {
+    const live = changes.filter((c) => netDevice(c.rxDevice)?.online);
+    if (live.length && !(await confirmHook(live, 'route'))) { emit('render'); return false; }
+  }
   if (record) checkpoint();
   for (const c of changes) {
     const k = rkey(c.rxDevice, c.rxChannel);
@@ -218,6 +271,7 @@ export function renameDeviceInDesign(oldName, newName) {
     routes[rkey(dev === oldName ? newName : dev, num)] = r.txDevice === oldName ? { ...r, txDevice: newName } : r;
   }
   d.routes = routes;
+  if (d.locks?.[oldName]) { d.locks[newName] = true; delete d.locks[oldName]; }
   if (d.cache[oldName]) { d.cache[newName] = d.cache[oldName]; delete d.cache[oldName]; }
   for (const snap of d.snapshots || []) {
     const sr = {};
@@ -256,6 +310,7 @@ export function loadDesign(obj) {
   o.version = 2;
   o.page = Math.min(Math.max(0, o.page || 0), o.pages.length - 1);
   o.snapshots ||= [];
+  o.locks ||= {};
   S.design = withPageAccessors(o);
   S.history = []; S.future = [];
   S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];

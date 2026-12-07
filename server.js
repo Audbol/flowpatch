@@ -98,6 +98,15 @@ const routes = {
     const drv = ownerOf(b.device); if (!drv) throw new Error(`${b.device} not found on network`);
     await drv.renameChannel(b.device, b.side, Number(b.num), b.name); log('info', `Renamed ${b.device} ${b.side} ${b.num} -> ${b.name}`); return { ok: true };
   },
+  // Dante "Preferred Leader": the clock election prefers devices with it set (lowest MAC among several)
+  'POST /api/clock-preferred': async (b) => {
+    writable();
+    const drv = ownerOf(b.name); if (!drv) throw new Error(`${b.name} not found on network`);
+    if (!drv.setPreferredLeader) throw new Error('This device type cannot change clock settings');
+    const r = await drv.setPreferredLeader(b.name, !!b.on);
+    log(r.verified ? 'info' : 'warn', `${b.on ? 'Set' : 'Cleared'} Preferred Leader on ${b.name}${r.verified ? '' : ' (sent, but the device did not confirm it)'}`);
+    return { ok: true, verified: !!r.verified };
+  },
   'POST /api/sim/online': async (b) => {
     const s = drivers.find((d) => d.id === 'sim'); if (!s) throw new Error('Simulator not enabled');
     s.setOnline(b.name, !!b.online); return { ok: true };

@@ -2,6 +2,7 @@
 // Builds for Windows, macOS, Linux (incl. Raspberry Pi) and Android.
 
 mod dante;
+mod dante_clock;
 mod driver;
 mod hub;
 mod mdns;
@@ -63,6 +64,11 @@ fn refresh(st: State<'_, AppState>) { st.hub.refresh() }
 
 #[tauri::command(async)]
 fn sim_online(st: State<'_, AppState>, name: String, online: bool) -> Result<(), String> { st.hub.set_online(&name, online) }
+
+#[tauri::command(async)]
+fn clock_preferred(st: State<'_, AppState>, name: String, on: bool) -> Result<serde_json::Value, String> {
+    st.hub.set_preferred_leader(&name, on).map(|v| serde_json::json!({ "ok": true, "verified": v }))
+}
 
 #[tauri::command(async)]
 fn rename_device(st: State<'_, AppState>, old: String, new: String) -> Result<(), String> { st.hub.rename_device(&old, &new) }
@@ -173,7 +179,7 @@ pub fn run() {
             app.manage(AppState { hub, settings });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, export_diagnostics, save_text, platform])
+        .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, export_diagnostics, save_text, platform])
         .run(tauri::generate_context!())
         .expect("error while running Patchbay");
 }

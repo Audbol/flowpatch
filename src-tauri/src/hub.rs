@@ -162,6 +162,13 @@ impl Hub {
         Ok(())
     }
 
+    pub fn set_preferred_leader(&self, name: &str, on: bool) -> Result<bool, String> {
+        self.writable()?;
+        let v = self.owner(name)?.set_preferred_leader(name, on)?;
+        (self.log)(if v { "info" } else { "warn" }, format!("{} Preferred Leader on {name}{}", if on { "Set" } else { "Cleared" }, if v { "" } else { " (sent, but the device did not confirm it)" }));
+        Ok(v)
+    }
+
     pub fn refresh(&self) { for d in &self.drivers { d.refresh(); } }
 
     pub fn set_online(&self, name: &str, online: bool) -> Result<(), String> {

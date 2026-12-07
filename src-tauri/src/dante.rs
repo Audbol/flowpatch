@@ -6,6 +6,7 @@ use crate::driver::{Diag, Driver, Log, Notify};
 use crate::mdns::{self, RData, Record};
 use crate::model::{default_name, now_ms, ClockLeader, Device, DeviceDiag, RxCh, TxCh};
 use crate::ptp;
+use crate::dante_clock::ClockSettings;
 use crate::protocol as p;
 use std::collections::{BTreeMap, HashMap};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -51,6 +52,7 @@ struct Inner {
     stop: Arc<AtomicBool>,
     clock: Arc<ptp::Tracker>,
     clock_ok: AtomicBool,
+    clock_set: std::sync::OnceLock<Arc<ClockSettings>>,
     notify: Notify,
     log: Log,
     diag: Arc<Diag>,
@@ -77,6 +79,7 @@ impl DanteDriver {
             stop: Arc::new(AtomicBool::new(false)),
             clock: Arc::new(ptp::Tracker::default()),
             clock_ok: AtomicBool::new(false),
+            clock_set: std::sync::OnceLock::new(),
             notify,
             log,
             diag,
@@ -92,6 +95,23 @@ impl DanteDriver {
         match ptp::start(&inner.ifaces, inner.clock.clone(), inner.stop.clone(), inner.notify.clone()) {
             Ok(()) => { inner.clock_ok.store(true, Ordering::Relaxed); (inner.log)("info", "Listening for Dante clock (PTP) on 224.0.1.129".into()); }
             Err(e) => (inner.log)("warn", format!("Cannot listen for clock (PTP) messages: {e}. Leader/follower roles will not be shown.")),
+        }
+
+        // Preferred Leader status, read now and then over UDP 8700
+        match ClockSettings::start(&inner.ifaces, inner.stop.clone(), inner.notify.clone()) {
+            Ok(c) => {
+                let _ = inner.clock_set.set(c.clone());
+                let i = inner.clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_secs(6));
+                    while !i.stop.load(Ordering::Relaxed) {
+                        let ips: Vec<Ipv4Addr> = i.devs.lock().unwrap().values().filter(|d| d.online).map(|d| d.ip).collect();
+                        for ip in ips { let _ = c.query(ip); }
+                        thread::sleep(Duration::from_secs(60));
+                    }
+                });
+            }
+            Err(e) => (inner.log)("warn", format!("Clock settings socket: {e}")),
         }
 
         // ARC reply dispatcher
@@ -404,6 +424,7 @@ impl Driver for DanteDriver {
             encoding: d.txt.get("en").and_then(|r| r.parse().ok()),
             diag: Some(stats.get(&d.ip).map(|s| s.d.clone()).unwrap_or_default()),
             clock: self.inner.clock.info(d.ip),
+            preferred_leader: self.inner.clock_set.get().and_then(|c| c.preferred_of(d.ip)),
             tx: d.tx.clone(),
             rx: d.rx.clone(),
         }).collect();
@@ -457,6 +478,15 @@ impl Driver for DanteDriver {
     }
 
     fn clock_listening(&self) -> bool { self.inner.clock_ok.load(Ordering::Relaxed) }
+
+    fn set_preferred_leader(&self, name: &str, on: bool) -> Result<bool, String> {
+        let ip = *self.addr(name)?.ip();
+        let c = self.inner.clock_set.get().ok_or("clock settings are unavailable (socket could not be opened)")?;
+        self.inner.diag.note("settings-tx", format!("{ip}:{}", crate::dante_clock::SETTINGS_PORT), format!("clock-control preferred={on}"));
+        let v = c.set_preferred(ip, on)?;
+        (self.inner.notify)();
+        Ok(v)
+    }
 
     fn clock_leaders(&self) -> Vec<ClockLeader> {
         let devs = self.inner.devs.lock().unwrap();

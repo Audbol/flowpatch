@@ -1,5 +1,5 @@
 // Grid routing view: TX channels across the top, RX channels down the side.
-import { S, on, emit, deviceInfo, effectiveRoutes, rkey, applyRoutes, placedDeviceNames } from './state.js';
+import { S, on, emit, deviceInfo, effectiveRoutes, rkey, applyRoutes, placedDeviceNames, isLocked } from './state.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let host, collapsed = { tx: new Set(), rx: new Set() }, onlyPlaced = false, filter = '';
@@ -43,11 +43,11 @@ export function renderMatrix(keepFocus) {
   for (const { d: rd, chans } of rxDevs) {
     const rc = collapsed.rx.has(rd.name);
     const span = 1 + txDevs.reduce((n, t) => n + (collapsed.tx.has(t.d.name) ? 1 : t.chans.length), 0);
-    body += `<tr class="rxdev-row"><th class="rxdev ${rd.online ? '' : 'off'}" data-act="tog-rx" data-dev="${esc(rd.name)}"><span class="caret">${rc ? '▸' : '▾'}</span> ${esc(rd.name)} <small>${chans.length} rx</small></th><td class="rxdev-fill" colspan="${span - 1}"></td></tr>`;
+    body += `<tr class="rxdev-row"><th class="rxdev ${rd.online ? '' : 'off'}" data-act="tog-rx" data-dev="${esc(rd.name)}"><span class="caret">${rc ? '▸' : '▾'}</span> ${esc(rd.name)}${isLocked(rd.name) ? ' <span title="Locked">🔒</span>' : ''} <small>${chans.length} rx</small></th><td class="rxdev-fill" colspan="${span - 1}"></td></tr>`;
     const rows = rc ? [] : chans;
     for (const ch of rows) {
       const r = routes.get(rkey(rd.name, ch.num));
-      body += `<tr><th class="rxch" title="${esc(rd.name)} · ${esc(ch.name)}"><span class="num">${ch.num}</span> ${esc(ch.name)}${r && !txDevs.some((t) => t.d.name === r.txDevice) ? ` <em>◂ ${esc(r.txDevice)}</em>` : ''}</th>`;
+      body += `<tr${isLocked(rd.name) ? ' class="locked"' : ''}><th class="rxch" title="${esc(rd.name)} · ${esc(ch.name)}"><span class="num">${ch.num}</span> ${esc(ch.name)}${r && !txDevs.some((t) => t.d.name === r.txDevice) ? ` <em>◂ ${esc(r.txDevice)}</em>` : ''}</th>`;
       for (const { d: td, chans: tch } of txDevs) {
         if (collapsed.tx.has(td.name)) {
           const hitDev = r && r.txDevice === td.name;
