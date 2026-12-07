@@ -162,6 +162,10 @@ impl Hub {
         Ok(())
     }
 
+    pub fn meters(&self) -> std::collections::HashMap<String, crate::dante_meters::Levels> {
+        self.drivers.iter().flat_map(|d| d.meters()).collect()
+    }
+
     pub fn set_preferred_leader(&self, name: &str, on: bool) -> Result<bool, String> {
         self.writable()?;
         let v = self.owner(name)?.set_preferred_leader(name, on)?;

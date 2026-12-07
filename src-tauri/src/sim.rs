@@ -185,6 +185,33 @@ impl Driver for SimDriver {
         if changed { (self.inner.notify)(); }
     }
 
+    /// Simulated meters: each source channel has its own slowly moving level; inputs show their source's level.
+    fn meters(&self) -> std::collections::HashMap<String, crate::dante_meters::Levels> {
+        let t = crate::model::now_ms() as f64 / 1000.0;
+        let devs = self.inner.devs.lock().unwrap();
+        let tx_level = |d: &Device, num: u16| -> Option<f32> {
+            if !d.online { return None; }
+            let seed = format!("{}{}", d.name, num).bytes().fold(7u64, |a, c| (a * 31 + c as u64) % 1_000_003) % 1000;
+            if seed % 5 == 0 { return None; }
+            let s = seed as f64;
+            let v = -30.0 + 14.0 * (t * (0.6 + (seed % 7) as f64 / 5.0) + s).sin() + 6.0 * (t * 5.3 + s * 1.7).sin();
+            Some(((v.clamp(-72.0, 0.0) * 2.0).round() / 2.0) as f32)
+        };
+        devs.iter().filter(|d| d.online).map(|d| {
+            let mut l = crate::dante_meters::Levels::default();
+            for c in &d.tx { l.tx.insert(c.num, tx_level(d, c.num)); }
+            for c in &d.rx {
+                let v = match (&c.tx_device, &c.tx_channel) {
+                    (Some(td), Some(tc)) if c.status == 9 => devs.iter().find(|x| &x.name == td)
+                        .and_then(|src| src.tx.iter().find(|x| &x.name == tc).and_then(|sc| tx_level(src, sc.num))),
+                    _ => None,
+                };
+                l.rx.insert(c.num, v);
+            }
+            (d.name.clone(), l)
+        }).collect()
+    }
+
     fn set_preferred_leader(&self, name: &str, on: bool) -> Result<bool, String> {
         {
             let mut devs = self.inner.devs.lock().unwrap();

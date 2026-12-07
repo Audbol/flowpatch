@@ -10,6 +10,7 @@
   const routes = {
     'GET /api/state': () => invoke('get_state'),
     'GET /api/log': () => invoke('get_log'),
+    'GET /api/meters': () => invoke('meters'),
     'POST /api/route': (b) => invoke('route', { change: b }).then(() => ({ ok: true })),
     'POST /api/apply': (b) => invoke('apply', { changes: b.changes || [] }),
     'POST /api/refresh': () => invoke('refresh').then(() => ({ ok: true })),

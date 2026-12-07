@@ -76,7 +76,7 @@ button.danger { color: var(--err); }
 /* canvas objects */
 .device .body { fill: var(--card); stroke: var(--block-line); stroke-width: 1; }
 .device .shadow { fill: rgba(20, 35, 55, .10); }
-.device .head { fill: var(--head); }
+.device .head { fill: var(--dc, var(--head)); }
 .device.st-offline .head { fill: var(--head-off); }
 .device.st-missing .head { fill: var(--head-missing); }
 .device.st-missing .body { fill: var(--soft); stroke-dasharray: 4 3; }
@@ -107,6 +107,9 @@ button.danger { color: var(--err); }
 .wire { cursor: pointer; }
 .wire .hit { fill: none; stroke: transparent; stroke-width: 9; }
 .wire .line { fill: none; stroke: var(--wire); stroke-width: 1.4; }
+/* wires take their source device's colour; problem states keep their status colours */
+.wire.colored .line { stroke: var(--wc); }
+.wire.colored .arrow { fill: var(--wc); }
 .wire.st-warn .line { stroke: var(--warn); stroke-dasharray: 6 3; }
 .wire.st-error .line { stroke: var(--err); stroke-dasharray: 2 3; stroke-width: 1.8; }
 .wire.st-pending .line { stroke: var(--pend); stroke-dasharray: 7 4; }
@@ -299,9 +302,12 @@ button.conn.clock { cursor: pointer; border: 0; font: inherit; }
 .wire.st-warn .arrow { fill: var(--warn); } .wire.st-error .arrow { fill: var(--err); } .wire.st-pending .arrow { fill: var(--pend); } .wire.st-offline .arrow { fill: #9aa3ad; }
 .wire.selected .arrow { fill: var(--sel); }
 /* selected device: outgoing wires (it is the source) vs incoming (it is the destination) */
-.wire.sel-out .line { stroke: var(--out, #e8740c); stroke-width: 2.4; } .wire.sel-out .arrow { fill: var(--out, #e8740c); }
-.wire.sel-in .line { stroke: var(--in, #1a9a8a); stroke-width: 2.4; } .wire.sel-in .arrow { fill: var(--in, #1a9a8a); }
-.wire.sel-both .line { stroke: #8e5bd0; stroke-width: 2.4; } .wire.sel-both .arrow { fill: #8e5bd0; }
+.wire.sel-out:not(.colored) .line { stroke: var(--out, #e8740c); } .wire.sel-out:not(.colored) .arrow { fill: var(--out, #e8740c); }
+.wire.sel-in:not(.colored) .line { stroke: var(--in, #1a9a8a); } .wire.sel-in:not(.colored) .arrow { fill: var(--in, #1a9a8a); }
+.wire.sel-both:not(.colored) .line { stroke: #8e5bd0; } .wire.sel-both:not(.colored) .arrow { fill: #8e5bd0; }
+.wire.sel-out .line, .wire.sel-in .line, .wire.sel-both .line { stroke-width: 2.6; }
+/* coloured wires keep their colour when a device is selected; incoming ones are dashed */
+.wire.colored.sel-in .line { stroke-dasharray: 7 3; }
 .wire.sel-other { opacity: .25; }
 .wire-info { position: fixed; z-index: 60; pointer-events: none; max-width: 340px; background: var(--card, #fff); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 8px 10px; font-size: 12px; }
 .wire-info .wi-flow { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
@@ -347,3 +353,23 @@ html[data-theme=dark] .clk.follow { color: var(--muted); }
 .dialog:has(.clocktab) { width: min(760px, 95vw); }
 .clocktab button.mini { padding: 1px 8px; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); white-space: nowrap; }
 .clocktab button.mini:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ---- channel canvas labels ---- */
+.device .ch.lbl { font-style: italic; }
+#props .chtab input.chl { display: block; width: 100%; margin-top: 2px; padding: 1px 4px; font-size: 10.5px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--ink); }
+#props .chtab input.chl::placeholder { color: transparent; }
+#props .chtab tr:hover input.chl, #props .chtab input.chl:focus, #props .chtab input.chl:not(:placeholder-shown) { border-color: var(--line); background: var(--card); }
+#props .chtab tr:hover input.chl::placeholder, #props .chtab input.chl:focus::placeholder { color: var(--muted); }
+
+/* ---- device colours ---- */
+.colrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 10px; }
+.colrow .muted { width: 100%; font-size: 11px; }
+.colrow .sw { width: 18px; height: 18px; border-radius: 4px; border: 2px solid transparent; padding: 0; }
+.colrow .sw.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--card) inset; }
+#props .colrow input.colpick { display: inline-block; width: 26px; height: 20px; padding: 0; margin: 0; border: 1px solid var(--line); background: none; }
+
+/* ---- level meters ---- */
+.device .meter { fill: #3fbf6a; opacity: .9; pointer-events: none; }
+.device .meter.warm { fill: #e0b030; opacity: .95; }
+.device .meter.hot { fill: #e0483a; opacity: 1; }
+.toolbar #meter-toggle.active { background: #2c7a4b; border-color: #2c7a4b; }

@@ -75,6 +75,8 @@ async function doRoute({ rxDevice, rxChannel, txDevice, txChannel }) {
 const routes = {
   'GET /api/state': async () => snapshot(),
   'GET /api/log': async () => logBuf,
+  // level meters (dBFS per channel, null = silent); polled by the UI only while meters are shown
+  'GET /api/meters': async () => Object.assign({}, ...drivers.map((d) => (d.meters ? d.meters() : {}))),
   'POST /api/route': async (b) => { await doRoute(b); return { ok: true }; },
   // Batch apply (Tesira-style "Send"): [{rxDevice, rxChannel, txDevice|null, txChannel|null}]
   'POST /api/apply': async (b) => {

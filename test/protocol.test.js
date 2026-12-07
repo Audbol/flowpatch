@@ -102,5 +102,17 @@ t('clock control request and status layout', () => {
   assert.equal(parseClockStatus(buildClockControl(0x0734, 1)), null);
 });
 
-console.log(`
-${n} tests passed`);
+// Level meters: heartbeat (FF FE) with a signal-presence record 0x8002 (layout from netaudio-core)
+t('signal presence meters', () => {
+  const { parseSignalPresence } = require('../lib/dante-meters');
+  const recLen = 0x18 + 4, p = Buffer.alloc(0x20 + recLen);
+  p.writeUInt16BE(0xfffe, 0); p.writeUInt16BE(p.length, 2);
+  const r = p.subarray(0x20);
+  r.writeUInt16BE(recLen, 0); r.writeUInt16BE(0x8002, 2); r.writeUInt16BE(4, 4); r.writeUInt16BE(recLen - 12, 6);
+  r.writeUInt16BE(2, 12); r.writeUInt16BE(1, 16); r.writeUInt16BE(0x18, 20);
+  r[0x18] = 12; r[0x19] = 255; r[0x1a] = 0;
+  const [l] = parseSignalPresence(p);
+  assert.strictEqual(l.tx.get(1), -6); assert.strictEqual(l.tx.get(2), null); assert.strictEqual(l.rx.get(1), 0);
+});
+
+console.log(`\n${n} tests passed`);

@@ -7,6 +7,7 @@ use crate::mdns::{self, RData, Record};
 use crate::model::{default_name, now_ms, ClockLeader, Device, DeviceDiag, RxCh, TxCh};
 use crate::ptp;
 use crate::dante_clock::ClockSettings;
+use crate::dante_meters::{Levels, Meters};
 use crate::protocol as p;
 use std::collections::{BTreeMap, HashMap};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -53,6 +54,7 @@ struct Inner {
     clock: Arc<ptp::Tracker>,
     clock_ok: AtomicBool,
     clock_set: std::sync::OnceLock<Arc<ClockSettings>>,
+    meters: std::sync::OnceLock<Arc<Meters>>,
     notify: Notify,
     log: Log,
     diag: Arc<Diag>,
@@ -80,6 +82,7 @@ impl DanteDriver {
             clock: Arc::new(ptp::Tracker::default()),
             clock_ok: AtomicBool::new(false),
             clock_set: std::sync::OnceLock::new(),
+            meters: std::sync::OnceLock::new(),
             notify,
             log,
             diag,
@@ -112,6 +115,12 @@ impl DanteDriver {
                 });
             }
             Err(e) => (inner.log)("warn", format!("Clock settings socket: {e}")),
+        }
+
+        // Level meters: passive, from the heartbeat multicast
+        match Meters::start(&inner.ifaces, inner.stop.clone()) {
+            Ok(m) => { let _ = inner.meters.set(m); }
+            Err(e) => (inner.log)("warn", format!("Level meters unavailable (UDP 8708): {e}")),
         }
 
         // ARC reply dispatcher
@@ -478,6 +487,11 @@ impl Driver for DanteDriver {
     }
 
     fn clock_listening(&self) -> bool { self.inner.clock_ok.load(Ordering::Relaxed) }
+
+    fn meters(&self) -> HashMap<String, Levels> {
+        let Some(m) = self.inner.meters.get() else { return HashMap::new() };
+        self.inner.devs.lock().unwrap().values().filter_map(|d| m.of(d.ip).map(|l| (d.name.clone(), l))).collect()
+    }
 
     fn set_preferred_leader(&self, name: &str, on: bool) -> Result<bool, String> {
         let ip = *self.addr(name)?.ip();

@@ -27,6 +27,7 @@
     <button data-mode="live">● Live</button><button data-mode="offline">Offline design</button>
   </div>
   <button id="confirm-toggle" class="toggle-btn" title="Confirmation mode">✔ Confirm</button>
+  <button id="meter-toggle" class="toggle-btn" title="Level meters">▮ Meters</button>
   <button id="theme-toggle" title="Theme">◐ Auto</button>
   <div class="tb-group" id="offline-tools">
     <button data-cmd="send" class="primary" title="Compare design with the network and apply differences">Send to network <span class="badge" id="diff-badge">0</span></button>
@@ -38,7 +39,7 @@
     <button data-cmd="zoom-out" title="Zoom out">−</button>
     <button data-cmd="fit" id="zoom-label" title="Zoom to fit">100%</button>
     <button data-cmd="zoom-in" title="Zoom in">+</button>
-    <button data-cmd="arrange" title="Arrange devices by signal flow">Arrange</button>
+    <button data-cmd="arrange" title="Arrange: output-only devices left, input+output in the middle, input-only right (fewest channels first)">Arrange</button>
     <button data-cmd="more" title="Copy/paste, align, pages, export and print">More ▾</button>
   </div>
   <button data-cmd="refresh" title="Re-scan the network">⟳ Scan</button>
@@ -73,7 +74,7 @@
     <section class="help">
       <h3>How to</h3>
       <p><b>Drag</b> an output node ▪ (right edge) onto an input node (left edge) to route.</p>
-      <p><b>Shift-click</b> nodes to pick a range, then drag one of them to wire many channels at once.</p>
+      <p><b>Drag a box</b> across nodes (or <b>Shift-click</b> them) to select a range, then drag one of them to wire many channels at once. Double-click a node to give it a canvas label.</p>
       <p><b>Wheel</b> zooms, <b>Space+drag</b> or middle-drag pans. <b>Del</b> removes wires/objects.</p>
       <p>Right-click anything for more.</p>
     </section>

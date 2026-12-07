@@ -4,6 +4,7 @@ export const S = {
   net: { devices: [], drivers: [], interfaces: [] },
   design: newDesign(),
   mode: 'live',          // 'live' = edits go straight to the network; 'offline' = edit design, then Send
+  meters: false,         // level meters shown on the canvas (polled while on)
   confirm: false,        // confirmation mode: every live routing change is shown and must be confirmed first
   view: 'canvas',        // 'canvas' | 'matrix'
   sel: { objects: new Set(), wire: null, pins: [] }, // pins: [{obj, side, num}]
@@ -20,7 +21,7 @@ export function newPage(name) { return { id: Math.random().toString(36).slice(2,
 
 /** Design format v2: several canvas pages share one routing table. */
 export function newDesign() {
-  return withPageAccessors({ format: 'patchbay-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {} });
+  return withPageAccessors({ format: 'patchbay-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, chLabels: {}, colors: {} });
 }
 
 /** design.objects / design.view always mean "the current page" (not saved: non-enumerable). */
@@ -47,6 +48,35 @@ export function withoutLocked(changes) {
   const blocked = new Set(changes.filter((c) => isLocked(c.rxDevice)).map((c) => c.rxDevice));
   if (blocked.size) toast(`🔒 Locked, not changed: ${[...blocked].join(', ')}. Unlock the device to change its inputs.`, 'error');
   return blocked.size ? changes.filter((c) => !blocked.has(c.rxDevice)) : changes;
+}
+
+// ---------- device colours ----------
+// Each device gets a colour from the palette (randomly, preferring colours not yet used);
+// its block header and every wire it sends take that colour. The user can change it.
+export const PALETTE = ['#2f6fb3', '#c0392b', '#2c8a4b', '#8e44ad', '#d35400', '#16a085', '#b7950b', '#c2185b', '#5d6d7e', '#6d4c41', '#1f618d', '#689f38'];
+export function deviceColor(name, assign = true) {
+  const C = (S.design.colors ||= {});
+  if (!C[name] && assign) {
+    const used = Object.values(C);
+    const least = Math.min(...PALETTE.map((c) => used.filter((u) => u === c).length));
+    const pool = PALETTE.filter((c) => used.filter((u) => u === c).length === least);
+    C[name] = pool[Math.floor(Math.random() * pool.length)];
+  }
+  return C[name] || null;
+}
+export function setDeviceColor(name, color) { (S.design.colors ||= {})[name] = color; changed(); }
+export const colorWires = () => S.design.colorWires !== false;
+
+// ---------- channel canvas labels ----------
+// Like a device's canvas label: changes only how a channel appears in this design, never the device.
+export const chLabel = (dev, side, num) => S.design.chLabels?.[dev]?.[side]?.[num] || '';
+/** The name to show: the canvas label if set, else the channel name on the device. */
+export const chShown = (dev, side, num, name) => chLabel(dev, side, num) || name;
+export function setChLabel(dev, side, num, label) {
+  const L = (S.design.chLabels ||= {});
+  const m = ((L[dev] ||= { rx: {}, tx: {} })[side] ||= {});
+  if (label && label.trim()) m[num] = label.trim(); else delete m[num];
+  changed();
 }
 
 // ---------- pages ----------
@@ -271,6 +301,7 @@ export function renameDeviceInDesign(oldName, newName) {
     routes[rkey(dev === oldName ? newName : dev, num)] = r.txDevice === oldName ? { ...r, txDevice: newName } : r;
   }
   d.routes = routes;
+  for (const k of ['chLabels', 'colors']) if (d[k]?.[oldName] !== undefined) { d[k][newName] = d[k][oldName]; delete d[k][oldName]; }
   if (d.locks?.[oldName]) { d.locks[newName] = true; delete d.locks[oldName]; }
   if (d.cache[oldName]) { d.cache[newName] = d.cache[oldName]; delete d.cache[oldName]; }
   for (const snap of d.snapshots || []) {
@@ -311,6 +342,8 @@ export function loadDesign(obj) {
   o.page = Math.min(Math.max(0, o.page || 0), o.pages.length - 1);
   o.snapshots ||= [];
   o.locks ||= {};
+  o.chLabels ||= {};
+  o.colors ||= {};
   S.design = withPageAccessors(o);
   S.history = []; S.future = [];
   S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];

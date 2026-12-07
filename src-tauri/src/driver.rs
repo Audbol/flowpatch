@@ -45,6 +45,8 @@ pub trait Driver: Send + Sync {
     fn clock_listening(&self) -> bool { false }
     /// Re-check subscription status after another driver's devices changed.
     fn reresolve(&self) {}
+    /// Level meters by device name (only devices that report them).
+    fn meters(&self) -> std::collections::HashMap<String, crate::dante_meters::Levels> { Default::default() }
     /// Set or clear Dante "Preferred Leader". Ok(true) when the device confirmed it.
     fn set_preferred_leader(&self, _name: &str, _on: bool) -> Result<bool, String> {
         Err("This device type cannot change clock settings".into())

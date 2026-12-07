@@ -1,6 +1,6 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked } from './state.js';
-import { initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, zoomToFit, zoomBy, autoArrange, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor } from './state.js';
+import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, zoomToFit, zoomBy, autoArrange, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
 const $ = (s) => document.querySelector(s);
@@ -27,6 +27,14 @@ on('status-hint', (s) => { $('#status-hint').textContent = s; });
 on('hide-menu', hideMenu);
 on('context-menu', showContextMenu);
 on('edit-label', editLabel);
+on('edit-chlabel', ({ dev, side, num }) => {
+  const c = deviceInfo(dev)[side].find((x) => x.num === num); if (!c) return;
+  modal(`<h3>Canvas label for ${side === 'rx' ? 'input' : 'output'} ${num} on ${esc(dev)}</h3>
+    <input id="lbl" value="${esc(chLabel(dev, side, num))}" placeholder="${esc(c.name)}">
+    <p class="muted">Changes how this channel appears in the design only. The channel on the device stays “${esc(c.name)}”. Leave empty to show the device's name.</p>`,
+  'OK', () => { checkpoint(); setChLabel(dev, side, num, $('#lbl').value); });
+  setTimeout(() => { $('#lbl').focus(); $('#lbl').select(); }, 0);
+});
 render(); renderDevList(); renderProps(); renderChrome();
 
 // ---------- network ----------
@@ -294,13 +302,15 @@ function deviceProps(name, o) {
   const canWrite = d.present && d.online && !S.net.readOnly;
   const pen = (side, c) => (canWrite && !isLocked(name) ? `<button class="pen" data-pcmd="ren-ch" data-dev="${esc(name)}" data-side="${side}" data-num="${c.num}" title="Rename channel on the network">✎</button>` : '');
   const routes = effectiveRoutes();
+  // canvas label: how the channel appears in this design (the device keeps its own name)
+  const lblIn = (side, c) => `<input class="chl" data-chl="${side}" data-dev="${esc(name)}" data-num="${c.num}" value="${esc(chLabel(name, side, c.num))}" placeholder="canvas label" title="Canvas label: changes only this design, not the device">`;
   const rows = d.rx.map((c) => {
     const r = routes.get(rkey(name, c.num));
-    return `<tr><td class="num">${c.num}</td><td>${esc(c.name)}${pen('rx', c)}</td><td>${r ? `<span class="pill st-${r.state}" title="${esc(r.label)}">${esc(r.txChannel)}@${esc(r.txDevice)}</span>` : '<span class="muted">—</span>'}</td></tr>`;
+    return `<tr><td class="num">${c.num}</td><td>${esc(c.name)}${pen('rx', c)}${lblIn('rx', c)}</td><td>${r ? `<span class="pill st-${r.state}" title="${esc(r.label)}">${esc(r.txChannel)}@${esc(r.txDevice)}</span>` : '<span class="muted">—</span>'}</td></tr>`;
   }).join('');
   const subs = d.tx.map((c) => {
     let n = 0; for (const r of routes.values()) if (r.txDevice === name && r.txChannel === c.name) n++;
-    return `<tr><td class="num">${c.num}</td><td>${esc(c.name)}${pen('tx', c)}</td><td>${n ? `${n} receiver${n > 1 ? 's' : ''}` : '<span class="muted">—</span>'}</td></tr>`;
+    return `<tr><td class="num">${c.num}</td><td>${esc(c.name)}${pen('tx', c)}${lblIn('tx', c)}</td><td>${n ? `${n} receiver${n > 1 ? 's' : ''}` : '<span class="muted">—</span>'}</td></tr>`;
   }).join('');
   const isSim = d.driver === 'sim';
   const g = d.diag;
@@ -328,6 +338,7 @@ function deviceProps(name, o) {
     <div class="dev-head"><span class="dot ${!d.present ? 'missing' : d.online ? 'on' : 'off'}"></span><b>${esc(name)}</b>${clockBadge(d)}</div>
     <button class="wide lock-btn${isLocked(name) ? ' active' : ''}" data-pcmd="lock" data-dev="${esc(name)}" title="A locked device's inputs can't be re-routed or disconnected, it can't be renamed, and its block can't be moved or removed. Saved with the design.">${isLocked(name) ? '🔒 Locked — click to unlock' : '🔓 Lock device'}</button>
     ${o ? `<label>Canvas label<input data-prop="label" value="${esc(o.label || '')}" placeholder="${esc(name)}"></label>` : ''}
+    <div class="colrow"><span class="muted">Colour</span>${PALETTE.map((c) => `<button class="sw${deviceColor(name) === c ? ' on' : ''}" data-pcmd="color" data-dev="${esc(name)}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}<input type="color" class="colpick" data-dev="${esc(name)}" value="${deviceColor(name)}" title="Any colour"></div>
     <dl class="kv">
       <dt>Status</dt><dd>${!d.present ? 'Not on network' : d.online ? (d.error ? `Error: ${esc(d.error)}` : 'Online') : 'Offline'}</dd>
       <dt>Model</dt><dd>${esc(d.model || '—')}</dd>
@@ -360,8 +371,15 @@ function wireProps(k) {
     <button class="wide danger" data-pcmd="del">Delete wire</button>`;
 }
 
+$('#props').addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.chl) { checkpoint(); setChLabel(t.dataset.dev, t.dataset.chl, Number(t.dataset.num), t.value); }
+  if (t.classList.contains('colpick')) { checkpoint(); setDeviceColor(t.dataset.dev, t.value); renderProps(); }
+});
 $('#props').addEventListener('input', (e) => {
   const t = e.target;
+  if (t.dataset.chl) return;
+  if (t.classList.contains('colpick')) { S.design.colors[t.dataset.dev] = t.value; render(); return; } // live preview while picking
   if (t.dataset.dprop) { S.design.name = t.value; changed(); return; }
   if (!t.dataset.prop) return;
   const o = S.design.objects.find((x) => S.sel.objects.has(x.id)); if (!o) return;
@@ -371,6 +389,7 @@ $('#props').addEventListener('input', (e) => {
 $('#props').addEventListener('click', (e) => {
   const b = e.target.closest('[data-pcmd]'); if (!b) return;
   if (b.dataset.pcmd === 'del') deleteSelection();
+  if (b.dataset.pcmd === 'color') { checkpoint(); setDeviceColor(b.dataset.dev, b.dataset.c); renderProps(); return; }
   if (b.dataset.pcmd === 'lock') { setLocked([b.dataset.dev], !isLocked(b.dataset.dev)); renderProps(); renderChrome(); }
   if (b.dataset.pcmd === 'place') { setView('canvas'); addDevice(b.dataset.dev); }
   if (b.dataset.pcmd === 'sim-online') api('/api/sim/online', { name: b.dataset.dev, online: b.dataset.on === '1' });
@@ -416,7 +435,7 @@ function showContextMenu({ x, y, hit, world }) {
     items.push(['Paste', doPaste]);
     items.push(null);
     items.push(['Select all', selectAll]);
-    items.push(['Arrange by signal flow', autoArrange]);
+    items.push(['Arrange: outputs left, inputs right', autoArrange]);
     items.push(['Zoom to fit', zoomToFit]);
   }
   openMenu(items, x, y);
@@ -441,6 +460,8 @@ function showMoreMenu() {
   openMenu([
     ['Copy  (Ctrl+C)', doCopy, has], ['Paste  (Ctrl+V)', doPaste], ['Duplicate  (Ctrl+D)', () => doPaste(duplicateSelection()), has], null,
     ...alignItems(), null,
+    [S.design.colorWires === false ? 'Colour wires by source device' : 'Plain wire colour (status only)', () => { checkpoint(); S.design.colorWires = S.design.colorWires === false; changed(); }],
+    ['Shuffle device colours', () => { checkpoint(); S.design.colors = {}; changed(); }], null,
     ['New page', addPage], ['Export page as SVG…', exportSVG], ['Print page…  (Ctrl+P)', printPage],
   ], r.left, r.bottom + 4);
 }
@@ -561,6 +582,26 @@ $('#theme-toggle').addEventListener('click', () => {
 });
 darkMq.addEventListener?.('change', () => { applyTheme(); render(); });
 applyTheme();
+
+// ---------- level meters ----------
+// Polled only while shown. Dante devices that send "signal presence" in their heartbeat show levels;
+// the simulator makes some up. Channels without a level stay empty.
+let meterTimer = null;
+async function pollMeters() {
+  if (!S.meters) return;
+  try { setMeters(await api('/api/meters')); } catch (_) {}
+  meterTimer = setTimeout(pollMeters, 150);
+}
+function setMeterMode(on) {
+  S.meters = on; localStorage.setItem('patchbay.meters', on ? '1' : '0');
+  const b = $('#meter-toggle'); b.classList.toggle('active', on);
+  b.title = on ? 'Level meters are on. Shown for simulated devices and for Dante devices that broadcast signal presence. Click to hide.' : 'Show level meters on every channel';
+  clearTimeout(meterTimer);
+  render();
+  if (on) pollMeters(); else setMeters({});
+}
+$('#meter-toggle').addEventListener('click', () => setMeterMode(!S.meters));
+setMeterMode(localStorage.getItem('patchbay.meters') === '1');
 
 S.confirm = localStorage.getItem('patchbay.confirm') === '1';
 function setConfirm(on) {

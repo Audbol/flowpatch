@@ -3,6 +3,7 @@
 
 mod dante;
 mod dante_clock;
+mod dante_meters;
 mod driver;
 mod hub;
 mod mdns;
@@ -64,6 +65,9 @@ fn refresh(st: State<'_, AppState>) { st.hub.refresh() }
 
 #[tauri::command(async)]
 fn sim_online(st: State<'_, AppState>, name: String, online: bool) -> Result<(), String> { st.hub.set_online(&name, online) }
+
+#[tauri::command(async)]
+fn meters(st: State<'_, AppState>) -> std::collections::HashMap<String, dante_meters::Levels> { st.hub.meters() }
 
 #[tauri::command(async)]
 fn clock_preferred(st: State<'_, AppState>, name: String, on: bool) -> Result<serde_json::Value, String> {
@@ -179,7 +183,7 @@ pub fn run() {
             app.manage(AppState { hub, settings });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, export_diagnostics, save_text, platform])
+        .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, meters, export_diagnostics, save_text, platform])
         .run(tauri::generate_context!())
         .expect("error while running Patchbay");
 }

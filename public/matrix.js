@@ -1,5 +1,5 @@
 // Grid routing view: TX channels across the top, RX channels down the side.
-import { S, on, emit, deviceInfo, effectiveRoutes, rkey, applyRoutes, placedDeviceNames, isLocked } from './state.js';
+import { S, on, emit, deviceInfo, effectiveRoutes, rkey, applyRoutes, placedDeviceNames, isLocked, chShown, chLabel } from './state.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let host, collapsed = { tx: new Set(), rx: new Set() }, onlyPlaced = false, filter = '';
@@ -25,7 +25,7 @@ export function renderMatrix(keepFocus) {
   if (!host) return;
   const routes = effectiveRoutes();
   const all = deviceList();
-  const match = (d, c) => !filter || d.name.toLowerCase().includes(filter) || c.name.toLowerCase().includes(filter);
+  const match = (d, c) => !filter || d.name.toLowerCase().includes(filter) || c.name.toLowerCase().includes(filter) || [chLabel(d.name, 'rx', c.num), chLabel(d.name, 'tx', c.num)].some((l) => l.toLowerCase().includes(filter));
   const txDevs = all.filter((d) => d.tx.length).map((d) => ({ d, chans: d.tx.filter((c) => match(d, c)) })).filter((x) => x.chans.length);
   const rxDevs = all.filter((d) => d.rx.length).map((d) => ({ d, chans: d.rx.filter((c) => match(d, c)) })).filter((x) => x.chans.length);
 
@@ -36,7 +36,7 @@ export function renderMatrix(keepFocus) {
     const c = collapsed.tx.has(d.name);
     h1 += `<th class="txdev ${d.online ? '' : 'off'}" colspan="${c ? 1 : chans.length}" data-act="tog-tx" data-dev="${esc(d.name)}"><span class="caret">${c ? '▸' : '▾'}</span> ${esc(d.name)}</th>`;
     if (c) h2 += `<th class="txch coll" data-act="tog-tx" data-dev="${esc(d.name)}"><span>${chans.length} ch</span></th>`;
-    else chans.forEach((ch, i) => { h2 += `<th class="txch${i === 0 ? ' gstart' : ''}" data-tx="${esc(d.name)}" data-txc="${esc(ch.name)}" title="${esc(d.name)} · ${esc(ch.name)}"><span>${esc(ch.name)}</span></th>`; });
+    else chans.forEach((ch, i) => { h2 += `<th class="txch${i === 0 ? ' gstart' : ''}" data-tx="${esc(d.name)}" data-txc="${esc(ch.name)}" title="${esc(d.name)} · ${esc(ch.name)}"><span>${esc(chShown(d.name, 'tx', ch.num, ch.name))}</span></th>`; });
   }
 
   let body = '';
@@ -47,7 +47,7 @@ export function renderMatrix(keepFocus) {
     const rows = rc ? [] : chans;
     for (const ch of rows) {
       const r = routes.get(rkey(rd.name, ch.num));
-      body += `<tr${isLocked(rd.name) ? ' class="locked"' : ''}><th class="rxch" title="${esc(rd.name)} · ${esc(ch.name)}"><span class="num">${ch.num}</span> ${esc(ch.name)}${r && !txDevs.some((t) => t.d.name === r.txDevice) ? ` <em>◂ ${esc(r.txDevice)}</em>` : ''}</th>`;
+      body += `<tr${isLocked(rd.name) ? ' class="locked"' : ''}><th class="rxch" title="${esc(rd.name)} · ${esc(ch.name)}"><span class="num">${ch.num}</span> ${esc(chShown(rd.name, 'rx', ch.num, ch.name))}${r && !txDevs.some((t) => t.d.name === r.txDevice) ? ` <em>◂ ${esc(r.txDevice)}</em>` : ''}</th>`;
       for (const { d: td, chans: tch } of txDevs) {
         if (collapsed.tx.has(td.name)) {
           const hitDev = r && r.txDevice === td.name;

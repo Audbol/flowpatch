@@ -1,5 +1,5 @@
 // Tesira-style design canvas: device objects with RX (input) / TX (output) nodes, wires = Dante subscriptions.
-import { clockOf , isLocked, objLocked, toast } from './state.js';
+import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires } from './state.js';
 import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage } from './state.js';
 
 const W = 240, HEAD = 36, ROW = 17, PAD = 6, GRID = 10;
@@ -147,14 +147,15 @@ export function render() {
         const sel = S.sel.wire === k ? ' selected' : '';
         // with a device selected, its outgoing and incoming wires stand out in two colours
         const dir = selDevs.size ? (selDevs.has(r.txDevice) && selDevs.has(rxDev) ? ' sel-both' : selDevs.has(r.txDevice) ? ' sel-out' : selDevs.has(rxDev) ? ' sel-in' : ' sel-other') : '';
-        w += `<g class="wire st-${r.state}${sel}${dir}" data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${wireArrows(a, b, stagger)}"/></g>`;
+        const wc = colorWires() ? deviceColor(r.txDevice) : null; // wires inherit the source device's colour
+        w += `<g class="wire st-${r.state}${sel}${dir}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${wireArrows(a, b, stagger)}"/></g>`;
         continue;
       }
     }
     // label at the receiving end
     if (ro) {
       const where = !to ? pageName(r.txDevice) : null;
-      rxTags.set(`${rxDev}|${rxNum}`, { text: `${r.txDevice} · ${r.txChannel}${where ? ` (${where})` : ''}`, state: r.state, target: r.txDevice });
+      rxTags.set(`${rxDev}|${rxNum}`, { text: `${r.txDevice} · ${r.txChannel}${where ? ` (${where})` : ''}`, state: r.state, target: r.txDevice, color: colorWires() && r.state === 'ok' ? deviceColor(r.txDevice) : null });
     }
     // label at the sending end, when the receiver is in the design (this page as labels, or another page)
     if (to && txc && (ro || pageName(rxDev))) {
@@ -182,7 +183,8 @@ export function render() {
     const collapsed = o.show === 'used';
     const ck = d.online ? clockOf(d) : null;
     const locked = isLocked(o.device);
-    s += `<g class="obj device st-${status}${sel}${locked ? ' locked' : ''}${o.wires === 'labels' ? ' labels' : ''}" data-kind="obj" data-id="${o.id}">
+    const dc = deviceColor(o.device);
+    s += `<g class="obj device st-${status}${sel}${locked ? ' locked' : ''}${o.wires === 'labels' ? ' labels' : ''}" style="--dc:${dc}" data-kind="obj" data-id="${o.id}">
       <rect class="shadow" x="${o.x + 3}" y="${o.y + 4}" width="${W}" height="${h}" rx="5"/>
       <rect class="body" x="${o.x}" y="${o.y}" width="${W}" height="${h}" rx="5"/>
       ${locked ? `<g class="lock"><title>Locked: inputs can't be changed and the block can't move</title><text x="${o.x + W - 30}" y="${o.y + 17}" text-anchor="end">🔒</text></g>` : ''}
@@ -200,8 +202,10 @@ export function render() {
       const ps = selPins.has(`${o.id}|rx|${c.num}`) ? ' psel' : '';
       const tag = rxTags.get(`${d.name}|${c.num}`);
       if (idx % 2) s += `<rect class="stripe" x="${o.x + 1}" y="${y - ROW / 2}" width="${W - 2}" height="${ROW}"/>`;
-      s += `<text class="ch rx" x="${o.x + 12}" y="${y + 4}"><tspan class="num">${c.num}</tspan> ${esc(trunc(c.name, 12))}</text>`;
-      if (tag) s += `<text class="tag st-${tag.state}" data-kind="tag" data-dev="${esc(tag.target)}" x="${o.x - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tag.text, 34))} ▸</text>`;
+      if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|rx|${c.num}" x="${o.x + 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/>`;
+      const rl = chLabel(d.name, 'rx', c.num);
+      s += `<text class="ch rx${rl ? ' lbl' : ''}" x="${o.x + 12}" y="${y + 4}"><tspan class="num">${c.num}</tspan> ${esc(trunc(rl || c.name, 12))}</text>`;
+      if (tag) s += `<text class="tag st-${tag.state}"${tag.color ? ` style="fill:${tag.color}"` : ''} data-kind="tag" data-dev="${esc(tag.target)}" x="${o.x - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tag.text, 34))} ▸</text>`;
       s += `<g class="pin rx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="rx" data-num="${c.num}"><rect class="phit" x="${o.x - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x - 4}" y="${y - 4}" width="8" height="8"/></g>`;
     });
     vis.tx.forEach((c, idx) => {
@@ -210,7 +214,9 @@ export function render() {
       const ps = selPins.has(`${o.id}|tx|${c.num}`) ? ' psel' : '';
       const tags = txTags.get(`${d.name}|${c.num}`);
       if (idx % 2 && idx >= vis.rx.length) s += `<rect class="stripe" x="${o.x + 1}" y="${y - ROW / 2}" width="${W - 2}" height="${ROW}"/>`;
-      s += `<text class="ch tx" x="${o.x + W - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(c.name, 12))} <tspan class="num">${c.num}</tspan></text>`;
+      if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|tx|${c.num}" data-r="${o.x + W - 2}" x="${o.x + W - 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/>`;
+      const tl = chLabel(d.name, 'tx', c.num);
+      s += `<text class="ch tx${tl ? ' lbl' : ''}" x="${o.x + W - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tl || c.name, 12))} <tspan class="num">${c.num}</tspan></text>`;
       if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" x="${o.x + W + 12}" y="${y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
       s += `<g class="pin tx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="tx" data-num="${c.num}"><rect class="phit" x="${o.x + W - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x + W - 4}" y="${y - 4}" width="8" height="8"/></g>`;
     });
@@ -221,6 +227,7 @@ export function render() {
     s += `</g>`;
   }
   layers.objects.innerHTML = s;
+  applyMeters();
   renderOverlay();
   usageCache = null;
   emit('canvas-rendered');
@@ -353,7 +360,7 @@ function onDown(e) {
     render(); emit('selection'); return;
   }
   if (!e.shiftKey) { S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = []; }
-  drag = { type: 'marquee', start: p, cur: p, additive: e.shiftKey };
+  drag = { type: 'marquee', start: p, cur: p, additive: e.shiftKey, basePins: e.shiftKey ? [...S.sel.pins] : [] };
   render(); emit('selection');
 }
 
@@ -409,7 +416,36 @@ function onMove(e) {
     hoverPin = t && t.dataset.side !== drag.side ? { obj: t.dataset.id, side: t.dataset.side, num: Number(t.dataset.num) } : null;
     renderOverlay(); return;
   }
-  if (drag.type === 'marquee') { drag.cur = p; renderOverlay(); }
+  if (drag.type === 'marquee') {
+    drag.cur = p;
+    // Tesira-style: a box drawn across a column of nodes selects those nodes (shown live)
+    const pins = pinsInBox(drag);
+    const next = pins.length ? [...drag.basePins, ...pins] : drag.basePins;
+    if (next.length !== S.sel.pins.length || pins.length) { S.sel.pins = next; render(); } else renderOverlay();
+  }
+}
+
+/** Nodes whose square lies inside the marquee, unless the box also fully contains a device
+ *  (then it is an object selection). Dragging one selected node wires that device side's selected nodes. */
+function pinsInBox(d) {
+  const x1 = Math.min(d.start.x, d.cur.x), y1 = Math.min(d.start.y, d.cur.y), x2 = Math.max(d.start.x, d.cur.x), y2 = Math.max(d.start.y, d.cur.y);
+  if (x2 - x1 < 4 && y2 - y1 < 4) return [];
+  const found = [];
+  for (const o of S.design.objects) {
+    if (o.type !== 'device') continue;
+    const s = objSize(o);
+    if (o.x >= x1 && o.y >= y1 && o.x + s.w <= x2 && o.y + s.h <= y2) return [];
+    const v = visibleChans(o, deviceInfo(o.device));
+    for (const side of ['rx', 'tx']) {
+      const px = o.x + (side === 'rx' ? 0 : W);
+      if (px < x1 || px > x2) continue;
+      v[side].forEach((c, i) => {
+        const py = o.y + HEAD + PAD + i * ROW + ROW / 2;
+        if (py >= y1 && py <= y2) found.push({ obj: o.id, side, num: c.num });
+      });
+    }
+  }
+  return found;
 }
 
 function onUp(e) {
@@ -426,6 +462,7 @@ function onUp(e) {
   }
   if (d.type === 'marquee') {
     const x1 = Math.min(d.start.x, d.cur.x), y1 = Math.min(d.start.y, d.cur.y), x2 = Math.max(d.start.x, d.cur.x), y2 = Math.max(d.start.y, d.cur.y);
+    if (pinsInBox(d).length) { S.sel.objects.clear(); render(); emit('selection'); return; } // node selection, kept in S.sel.pins
     if (x2 - x1 > 4 || y2 - y1 > 4) {
       for (const o of S.design.objects) {
         const s = objSize(o);
@@ -469,6 +506,7 @@ function onWheel(e) {
 
 function onDbl(e) {
   const h = hit(e);
+  if (h.kind === 'pin') { emit('edit-chlabel', { dev: objById(h.id).device, side: h.side, num: h.num }); return; }
   if (h.kind === 'obj') {
     const o = objById(h.id);
     if (o.type === 'text' || o.type === 'group' || o.type === 'device') emit('edit-label', o);
@@ -581,24 +619,27 @@ export function zoomBy(f) {
   changed(); emit('view');
 }
 
-/** Lay devices out left→right by signal flow (sources first). */
+/** Arrange by role: output-only devices on the left, devices with inputs and outputs in the middle,
+ *  input-only devices on the right. Each column runs from the fewest channels to the most. */
 export function autoArrange() {
   const devs = S.design.objects.filter((o) => o.type === 'device');
   if (!devs.length) return;
   checkpoint();
   const pinned = devs.filter(objLocked).map((o) => [o, o.x, o.y]); // locked blocks keep their place
-  const names = new Set(devs.map((o) => o.device));
-  const feeders = new Map(devs.map((o) => [o.device, new Set()]));
-  for (const [k, r] of effectiveRoutes()) { const [rx] = splitKey(k); if (names.has(rx) && names.has(r.txDevice) && rx !== r.txDevice) feeders.get(rx).add(r.txDevice); }
-  const col = new Map(devs.map((o) => [o.device, 0]));
-  for (let it = 0; it < devs.length; it++) for (const [n, fs] of feeders) for (const f of fs) col.set(n, Math.max(col.get(n), Math.min(devs.length, col.get(f) + 1)));
-  const cols = new Map();
-  for (const o of devs) { const c = col.get(o.device); if (!cols.has(c)) cols.set(c, []); cols.get(c).push(o); }
-  [...cols.keys()].sort((a, b) => a - b).forEach((c, ci) => {
+  const io = (o) => { const d = deviceInfo(o.device); return { rx: d.rx.length, tx: d.tx.length }; };
+  const colOf = (o) => { const { rx, tx } = io(o); return rx && !tx ? 2 : tx && !rx ? 0 : 1; };
+  const cols = [[], [], []];
+  for (const o of devs) cols[colOf(o)].push(o);
+  const size = (o) => { const { rx, tx } = io(o); return rx + tx; };
+  let x = 0;
+  for (const col of cols) {
+    if (!col.length) continue;
+    col.sort((a, b) => size(a) - size(b) || a.device.localeCompare(b.device));
     let y = 0;
-    for (const o of cols.get(c).sort((a, b) => a.device.localeCompare(b.device))) { o.x = ci * (W + 280); o.y = y; y += snap(objSize(o).h + 50); }
-  });
-  pinned.forEach(([o, x, y]) => { o.x = x; o.y = y; });
+    for (const o of col) { o.x = x; o.y = y; y += snap(objSize(o).h + 50); }
+    x += W + 280;
+  }
+  pinned.forEach(([o, px, py]) => { o.x = px; o.y = py; });
   changed(); zoomToFit();
 }
 
@@ -695,6 +736,7 @@ function buildSVG() {
   const varNames = new Set(css.join('\n').match(/--[\w-]+/g) || []);
   const rootVars = [...varNames].map((n) => `${n}:${vars.getPropertyValue(n)}`).join(';');
   const inner = world.innerHTML.replace(/<g class="toggle"[\s\S]*?<\/g>/g, '')
+    .replace(/<rect class="meter[^"]*"[^>]*\/?>(<\/rect>)?/g, '')
     .replace(/ data-[\w-]+="[^"]*"/g, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ');
   const out = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="${NS}" class="canvas export" width="${w}" height="${h}" viewBox="${x1} ${y1} ${w} ${h}" style="${rootVars}">
@@ -731,7 +773,7 @@ function hoverInfo(e) {
   infoEl.style.left = `${Math.min(e.clientX + 16, innerWidth - r.width - 8)}px`;
   infoEl.style.top = `${Math.min(e.clientY + 14, innerHeight - r.height - 8)}px`;
 }
-const chName = (dev, side, num) => (deviceInfo(dev)[side] || []).find((c) => c.num === num)?.name || '';
+const chName = (dev, side, num) => { const n = (deviceInfo(dev)[side] || []).find((c) => c.num === num)?.name || ''; const l = chLabel(dev, side, num); return l ? `${l} (${n})` : n; };
 const stPill = (r) => `<span class="pill st-${r.state}">${esc(r.label || r.state)}</span>`;
 function infoHtml(t) {
   const routes = effectiveRoutes();
@@ -757,3 +799,21 @@ function infoHtml(t) {
     + (dests.length ? `<div class="wi-line">➜ feeds ${dests.length} input${dests.length > 1 ? 's' : ''}:</div><ul>${dests.slice(0, 8).map(([d, n]) => `<li><b>${esc(d)}</b> · ${n} ${esc(chName(d, 'rx', n))}</li>`).join('')}${dests.length > 8 ? `<li class="muted">and ${dests.length - 8} more</li>` : ''}</ul>`
       : '<div class="wi-line muted">Not sent anywhere — drag to an input</div>');
 }
+
+// ---------- level meters ----------
+// A bar behind each channel row: -60 dBFS (empty) to 0 dBFS (half the block), green / amber (> -18) / red (> -6).
+let lastMeters = {};
+export function setMeters(m) { lastMeters = m || {}; applyMeters(); }
+function applyMeters() {
+  if (!S.meters) return;
+  const full = W / 2 - 4;
+  for (const r of layers.objects.querySelectorAll('rect.meter')) {
+    const [dev, side, num] = r.dataset.m.split('|');
+    const db = lastMeters[dev]?.[side]?.[num];
+    const w = db == null ? 0 : Math.max(0, Math.min(1, (db + 60) / 60)) * full;
+    r.setAttribute('width', w.toFixed(1));
+    if (r.dataset.r) r.setAttribute('x', (Number(r.dataset.r) - w).toFixed(1));
+    r.setAttribute('class', `meter${db == null ? '' : db > -6 ? ' hot' : db > -18 ? ' warm' : ''}`);
+  }
+}
+export const meterOf = (dev, side, num) => lastMeters[dev]?.[side]?.[num];
