@@ -75,7 +75,7 @@ jobs:
         run: |
           mkdir -p out
           find src-tauri/target -path '*/release/bundle/*' -type f \
-            \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
+            \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) ! -name 'linuxdeploy*' \
             -exec cp {} out/ \;
           # macOS: also ship the .app zipped (handy when the .dmg is blocked)
           for app in src-tauri/target/*/release/bundle/macos/*.app; do
