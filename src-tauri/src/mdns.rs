@@ -132,6 +132,9 @@ pub fn ipv4_ifaces(filter: Option<&str>) -> Vec<(String, Ipv4Addr)> {
 pub fn listener(ifaces: &[(String, Ipv4Addr)]) -> std::io::Result<UdpSocket> {
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     s.set_reuse_address(true)?;
+    // macOS/Linux: share 5353 with Bonjour/Avahi.
+    #[cfg(unix)]
+    let _ = s.set_reuse_port(true);
     s.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT)))?;
     for (_, ip) in ifaces { let _ = s.join_multicast_v4(&MDNS_ADDR, ip); }
     let u: UdpSocket = s.into();

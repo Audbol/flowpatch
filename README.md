@@ -2,9 +2,13 @@
 
 Patchbay is an object-and-wire controller for Dante audio networks. Each device is a block on a canvas. Its receive channels are input nodes on the left edge and its transmit channels are output nodes on the right. Dragging a wire from an output to an input creates a Dante subscription.
 
-## Desktop app (Windows, Rust + Tauri)
+## Platforms
 
-The desktop app is the main way to run Patchbay. Its backend is written in Rust (`src-tauri/`): mDNS discovery, the Dante ARC protocol, the device simulator and the routing engine. The canvas UI in `public/` runs in a native window through WebView2.
+Patchbay runs on **Windows, macOS, Linux, Raspberry Pi and Android**. A Raspberry Pi can also run headless and serve the UI to any browser. See **[docs/PLATFORMS.md](docs/PLATFORMS.md)** for installers and per-platform setup. Installers for every platform are built by GitHub Actions and attached to each release.
+
+## Desktop app (Rust + Tauri)
+
+The desktop app is the main way to run Patchbay. Its backend is written in Rust (`src-tauri/`): mDNS discovery, the Dante ARC protocol, the clock (PTP) listener, the device simulator and the routing engine. The canvas UI in `public/` runs in the system web view: WebView2 on Windows, WebKit on macOS and Linux, and the system WebView on Android. Mouse, touch and pen all work; on narrow screens the side panels become drawers.
 
 - **Install:** run the `Patchbay_<version>_x64-setup.exe` installer from the repository's Releases page. It installs per-user, with no admin rights needed. A fresh install starts in read-only mode.
 - **Network settings:** the **⚙ Network** toolbar button picks the Dante network interface and turns the simulator on or off. The app restarts to apply them. Settings are stored in `%APPDATA%\app.patchbay.controller\settings.json`.

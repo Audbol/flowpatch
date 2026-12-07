@@ -261,3 +261,25 @@ button.conn.clock { cursor: pointer; border: 0; font: inherit; }
 .conn.clock.bad { background: var(--err); color: #fff; font-weight: 600; }
 .conn.clock.muted { opacity: .7; }
 .dev-list small .clk { margin: 0 5px 0 0; line-height: 13px; font-size: 9px; }
+
+/* ---- narrow screens: phones, small tablets, Raspberry Pi 7" display ---- */
+.narrow-only { display: none; }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 40; }
+.canvas { touch-action: none; }
+@media (max-width: 900px) {
+  .narrow-only { display: inline-block; }
+  .toolbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-top: max(6px, env(safe-area-inset-top)); }
+  .toolbar .brand { display: none; }
+  main { grid-template-columns: 1fr; }
+  aside.left, aside.right { position: fixed; top: 0; bottom: 0; width: min(320px, 86vw); z-index: 50; transition: transform .2s ease; box-shadow: 0 0 24px rgba(0,0,0,.3); }
+  aside.left { left: 0; transform: translateX(-105%); }
+  aside.right { right: 0; transform: translateX(105%); }
+  body.show-left aside.left, body.show-right aside.right { transform: none; }
+  .statusbar #status-hint { display: none; }
+}
+/* coarse pointers (touch): bigger buttons */
+@media (pointer: coarse) {
+  .toolbar button, .ptab, .menu button { min-height: 34px; }
+  .dev-list li { padding-top: 8px; padding-bottom: 8px; }
+  .pen { opacity: 1; }
+}

@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Patchbay — Dante routing designer</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="toolbar">
+  <button class="narrow-only" id="tg-left" title="Devices, snapshots and annotations">☰</button>
   <div class="brand"><svg viewBox="0 0 24 24" width="20" height="20"><rect x="2" y="5" width="7" height="14" rx="1.5"/><rect x="15" y="5" width="7" height="14" rx="1.5"/><path d="M9 9h2.5c1.5 0 1.5 6 3 6H15M9 15h2.5c1.5 0 1.5-6 3-6H15" fill="none"/></svg>Patchbay</div>
   <div class="tb-group">
     <button data-cmd="new" title="New design">New</button>
@@ -39,7 +40,9 @@
   <span class="conn ro" id="ro-badge" hidden title="Read-only mode: Patchbay will not change routing or names. Change it in Network settings.">READ-ONLY</span>
   <button class="conn clock muted" id="clock-chip" title="Dante clock leader">Clock: —</button>
   <span class="conn" id="conn">connecting…</span>
+  <button class="narrow-only" id="tg-right" title="Properties">ⓘ</button>
 </header>
+<div id="scrim" class="scrim" hidden></div>
 
 <main>
   <aside class="left">

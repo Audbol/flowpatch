@@ -1,0 +1,21 @@
+# Run Patchbay headless on a Raspberry Pi (or any Linux box) and use it from a browser.
+# Install:  sudo cp docs/systemd/patchbay.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now patchbay
+# Then open http://<pi-address>:8740 from a computer or tablet on the same network.
+[Unit]
+Description=Patchbay Dante routing controller (headless)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/flowpatch
+# --host=0.0.0.0 makes the UI reachable from other machines. There is no login:
+# only do this on a trusted control network. Add --read-only to watch without changing anything.
+ExecStart=/usr/bin/node server.js --host=0.0.0.0 --port=8740
+# Allows the clock (PTP) listener to use ports 319/320 without running as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

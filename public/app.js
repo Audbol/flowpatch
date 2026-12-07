@@ -621,7 +621,8 @@ async function saveFile() {
   toast('Design saved');
 }
 async function openDesign() {
-  if (!window.PatchbayNative) { $('#file-input').click(); return; }
+  // Browser, and Android (no native open dialog): the web file picker.
+  if (!window.PatchbayNative || window.PatchbayNative.mobile) { $('#file-input').click(); return; }
   try { const t = await window.PatchbayNative.open(); if (t) loadDesignText(t); }
   catch (err) { toast(String(err), 'error'); }
 }
@@ -660,8 +661,11 @@ async function showSettings() {
     <p class="muted">Saves a file with the device list, event log and the last few thousand control packets and discovery records. Send it along when something doesn't work on a real network.</p>
     <button class="wide" id="set-diag">Export diagnostics…</button>`,
   'Save & restart', () => {
-    window.PatchbayNative.setSettings({ dante: $('#set-dante').checked, simulator: $('#set-sim').checked, iface: $('#set-iface').value || null, readOnly: $('#set-ro').checked })
+    const apply = () => window.PatchbayNative.setSettings({ dante: $('#set-dante').checked, simulator: $('#set-sim').checked, iface: $('#set-iface').value || null, readOnly: $('#set-ro').checked })
       .catch((err) => toast(String(err), 'error'));
+    // A mobile app cannot restart itself: it closes, and the user opens it again.
+    if (window.PatchbayNative.mobile) setTimeout(() => modal('<h3>Settings saved</h3><p>Patchbay will now close. Open it again to use the new settings.</p>', 'Close Patchbay', apply), 0);
+    else apply();
   });
   $('#set-diag').addEventListener('click', async () => {
     try { const p = await window.PatchbayNative.exportDiagnostics(S.design); if (p) toast(`Diagnostics saved to ${p}`); }
@@ -756,3 +760,15 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'f' && !mod) zoomToFit();
 });
 window.addEventListener('resize', () => emit('view'));
+
+// ---------- narrow screens (phones, Pi touchscreens): side panels become drawers ----------
+function setDrawer(which) {
+  document.body.classList.toggle('show-left', which === 'left');
+  document.body.classList.toggle('show-right', which === 'right');
+  $('#scrim').hidden = !which;
+}
+$('#tg-left').addEventListener('click', () => setDrawer(document.body.classList.contains('show-left') ? null : 'left'));
+$('#tg-right').addEventListener('click', () => setDrawer(document.body.classList.contains('show-right') ? null : 'right'));
+$('#scrim').addEventListener('click', () => setDrawer(null));
+// placing a device from the list closes the drawer so you can see it
+$('#dev-list').addEventListener('dblclick', () => setDrawer(null));

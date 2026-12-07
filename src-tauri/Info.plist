@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- macOS 15+ blocks local-network multicast (Dante discovery, PTP clock) unless the app declares this. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Patchbay finds Dante audio devices on your network and controls their routing.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_netaudio-arc._udp</string>
+    <string>_netaudio-chan._udp</string>
+    <string>_netaudio-cmc._udp</string>
+    <string>_netaudio-dbc._udp</string>
+  </array>
+</dict>
+</plist>

@@ -53,5 +53,7 @@
     setSettings: (settings) => invoke('set_settings', { settings }),
     exportDiagnostics: (design) => invoke('export_diagnostics', { design }),
     saveText: (content, name, ext, label) => invoke('save_text', { content, name, ext, label }),
+    mobile: /Android|iPhone|iPad/i.test(navigator.userAgent),
   };
+  if (window.PatchbayNative.mobile) document.documentElement.classList.add('mobile');
 })();

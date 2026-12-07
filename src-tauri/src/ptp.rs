@@ -149,6 +149,8 @@ impl Tracker {
 fn bind(port: u16, ifaces: &[(String, Ipv4Addr)]) -> std::io::Result<UdpSocket> {
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     s.set_reuse_address(true)?;
+    #[cfg(unix)]
+    let _ = s.set_reuse_port(true);
     s.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port)))?;
     let mut joined = 0;
     for (_, ip) in ifaces { if s.join_multicast_v4(&PTP_GROUP, ip).is_ok() { joined += 1; } }
@@ -188,7 +190,14 @@ pub fn start(ifaces: &[(String, Ipv4Addr)], tracker: Arc<Tracker>, stop: Arc<Ato
     // Roles also expire with time: nudge the UI every few seconds so stale leaders drop off.
     let (stop2, cb) = (stop.clone(), on_change.clone());
     thread::spawn(move || while !stop2.load(Ordering::Relaxed) { thread::sleep(Duration::from_secs(5)); cb(); });
-    if ok == 0 { Err(errs.join("; ")) } else { Ok(()) }
+    if ok == 0 {
+        let mut msg = errs.join("; ");
+        if cfg!(target_os = "linux") && msg.contains("ermission") {
+            msg.push_str(". On Linux, ports below 1024 need permission: run `sudo setcap cap_net_bind_service=+ep \"$(command -v patchbay)\"` once, then restart Patchbay");
+        }
+        if cfg!(target_os = "android") { msg.push_str(". Android apps cannot open ports below 1024, so clock roles are not available on Android"); }
+        Err(msg)
+    } else { Ok(()) }
 }
 
 #[cfg(test)]

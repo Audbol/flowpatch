@@ -24,9 +24,11 @@ export function initCanvas(el) {
   world = svg.querySelector('#world');
   layers = { groups: svg.querySelector('#l-groups'), wires: svg.querySelector('#l-wires'), objects: svg.querySelector('#l-objects'), overlay: svg.querySelector('#l-overlay') };
 
-  svg.addEventListener('mousedown', onDown);
-  window.addEventListener('mousemove', onMove);
-  window.addEventListener('mouseup', onUp);
+  // Pointer events cover mouse, touch (tablets, Android, Pi touchscreens) and pen.
+  svg.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
   svg.addEventListener('wheel', onWheel, { passive: false });
   svg.addEventListener('dblclick', onDbl);
   svg.addEventListener('contextmenu', onContext);
@@ -230,6 +232,49 @@ function hit(e) {
   return { kind: t.dataset.kind, id: t.dataset.id, key: t.dataset.key, side: t.dataset.side, num: Number(t.dataset.num), el: t };
 }
 
+// ---------- touch: one finger works like the mouse (empty canvas pans), two fingers pinch-zoom ----------
+const touches = new Map(); // pointerId -> {x, y}
+let pinch = null;
+function onPointerDown(e) {
+  if (e.pointerType === 'touch') {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) { // second finger: abandon whatever the first one started, begin pinch
+      drag = null; hoverPin = null; renderOverlay();
+      const [a, b] = [...touches.values()];
+      const v = S.design.view;
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, k: v.k, vx: v.x, vy: v.y };
+      return;
+    }
+    if (touches.size > 2) return;
+  }
+  onDown(e);
+}
+function onPointerMove(e) {
+  if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size >= 2) {
+      const [a, b] = [...touches.values()];
+      const r = svg.getBoundingClientRect(); const v = S.design.view;
+      const k = Math.min(3, Math.max(0.15, pinch.k * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+      const cx = (a.x + b.x) / 2 - r.left, cy = (a.y + b.y) / 2 - r.top;
+      const ox = pinch.cx - r.left, oy = pinch.cy - r.top; // world point under the original pinch centre stays under the fingers
+      v.k = k; v.x = cx - (ox - pinch.vx) * (k / pinch.k); v.y = cy - (oy - pinch.vy) * (k / pinch.k);
+      world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.k})`);
+      emit('view');
+      return;
+    }
+  }
+  onMove(e);
+}
+function onPointerUp(e) {
+  if (e.pointerType === 'touch') {
+    touches.delete(e.pointerId);
+    if (pinch) { if (touches.size < 2) { pinch = null; changed(); } return; }
+  }
+  if (e.type === 'pointercancel') { drag = null; hoverPin = null; renderOverlay(); return; }
+  onUp(e);
+}
+
 function onDown(e) {
   emit('hide-menu');
   const p = toWorld(e);
@@ -279,7 +324,12 @@ function onDown(e) {
     drag = { type: 'move', start: p, items: [...moving].map((id) => { const o = objById(id); return { o, x: o.x, y: o.y }; }), moved: false };
     render(); emit('selection'); return;
   }
-  // background
+  // background: a finger pans (a box-select would make the canvas impossible to move on a tablet)
+  if (e.pointerType === 'touch') {
+    S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
+    drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: S.design.view.x, vy: S.design.view.y };
+    render(); emit('selection'); return;
+  }
   if (!e.shiftKey) { S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = []; }
   drag = { type: 'marquee', start: p, cur: p, additive: e.shiftKey };
   render(); emit('selection');
@@ -403,6 +453,7 @@ function onDbl(e) {
 
 function onContext(e) {
   e.preventDefault();
+  drag = null; hoverPin = null; // long-press on touch screens opens the menu: drop the drag it started
   const h = hit(e); const p = toWorld(e);
   emit('context-menu', { x: e.clientX, y: e.clientY, hit: h, world: p });
 }
