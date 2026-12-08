@@ -43,6 +43,7 @@
     <button data-cmd="fit" id="zoom-label" title="Zoom to fit">100%</button>
     <button data-cmd="zoom-in" title="Zoom in">+</button>
     <button data-cmd="arrange" title="Arrange: output-only devices left, input+output in the middle, input-only right (fewest channels first)">Arrange</button>
+    <button data-cmd="expand" id="expand-btn" disabled title="Expanded view: select two devices (click one, Ctrl-click the other) to see them side by side, large, with every channel">⤢ Expand</button>
     <button data-cmd="more" title="Copy/paste, align, pages, export and print">More ▾</button>
   </div>
   <button data-cmd="refresh" title="Re-scan the network">⟳ Scan</button>
@@ -89,6 +90,7 @@
 
   <section class="center">
     <svg id="canvas" class="canvas"></svg>
+    <div id="focus-bar" class="focus-bar" hidden></div>
     <div id="matrix" class="matrix-host" hidden></div>
     <div id="page-tabs" class="page-tabs canvas-only"></div>
     <div id="empty-hint" class="empty-hint" hidden>

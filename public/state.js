@@ -21,7 +21,7 @@ export function newPage(name) { return { id: Math.random().toString(36).slice(2,
 
 /** Design format v2: several canvas pages share one routing table. */
 export function newDesign() {
-  return withPageAccessors({ format: 'flowpatch-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, wireLocks: {}, chLabels: {}, colors: {}, flags: {}, flagged: {} });
+  return withPageAccessors({ format: 'flowpatch-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, wireLocks: {}, chLabels: {}, colors: {}, flags: {}, flagged: {}, flagColors: {} });
 }
 
 /** design.objects / design.view always mean "the current page" (not saved: non-enumerable). */
@@ -118,6 +118,7 @@ export function setChLabel(dev, side, num, label) {
 // ---------- pages ----------
 export function switchPage(i) {
   if (i < 0 || i >= S.design.pages.length || i === S.design.page) return;
+  emit('leave-page');
   S.design.page = i;
   S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
   changed(); emit('selection'); emit('view');
@@ -129,6 +130,7 @@ export function addPage() {
 }
 export function deletePage(i) {
   if (S.design.pages.length < 2) return;
+  emit('leave-page');
   checkpoint();
   S.design.pages.splice(i, 1);
   if (i < S.design.page) S.design.page--;
@@ -240,7 +242,7 @@ export function computeDiff(lockedOut = []) {
 // and for routing changes which inputs went from what to what (delta). Undoing a live step sends back only
 // those inputs, and only where the network still has what the step set: changes made elsewhere since, and
 // offline edits that were discarded by going live, are never pushed to the network.
-const UNDO_KEYS = ['pages', 'page', 'routes', 'snapshots', 'flags', 'flagged', 'chLabels', 'colors', 'colorWires', 'bundleWires', 'ackIssues'];
+const UNDO_KEYS = ['pages', 'page', 'routes', 'snapshots', 'flags', 'flagged', 'flagColors', 'chLabels', 'colors', 'colorWires', 'bundleWires', 'ackIssues'];
 function snap() {
   const d = {};
   for (const k of UNDO_KEYS) if (S.design[k] !== undefined) d[k] = S.design[k];
@@ -322,7 +324,7 @@ function restore(e, plan) {
   }
   for (const k of UNDO_KEYS) if (k !== 'routes' && k !== 'colors') { if (v[k] === undefined) delete d[k]; else d[k] = v[k]; }
   d.page = Math.min(Math.max(0, v.page || 0), d.pages.length - 1);
-  d.snapshots ||= []; d.flags ||= {}; d.flagged ||= {}; d.chLabels ||= {};
+  d.snapshots ||= []; d.flags ||= {}; d.flagged ||= {}; d.flagColors ||= {}; d.chLabels ||= {};
   d.colors = { ...d.colors, ...(v.colors || {}) }; // colours given since keep theirs (they are assigned on first draw)
   d.routes = plan.routes;
   if (plan.send.length) {
@@ -422,6 +424,9 @@ function renameDeviceIn(d, oldName, newName) {
   const fl = {}, fd = {};
   const reTx = (tk) => { const [dev, ch] = splitTxKey(tk); return dev === oldName ? txKey(newName, ch) : tk; };
   for (const [tk, name] of Object.entries(d.flags || {})) fl[reTx(tk)] = name;
+  const fc = {};
+  for (const [tk, c] of Object.entries(d.flagColors || {})) fc[reTx(tk)] = c;
+  d.flagColors = fc;
   for (const [k, tk] of Object.entries(d.flagged || {})) { const [dev, num] = splitKey(k); fd[rkey(dev === oldName ? newName : dev, num)] = reTx(tk); }
   d.flags = fl; d.flagged = fd;
   if (d.cache?.[oldName]) { d.cache[newName] = d.cache[oldName]; delete d.cache[oldName]; }
@@ -449,6 +454,7 @@ function renameTxIn(d, device, oldName, newName) {
   for (const sn of d.snapshots || []) Object.values(sn.routes || {}).forEach(fix);
   const from = txKey(device, oldName), to = txKey(device, newName);
   if (d.flags?.[from] !== undefined) { d.flags[to] = d.flags[from]; delete d.flags[from]; }
+  if (d.flagColors?.[from] !== undefined) { d.flagColors[to] = d.flagColors[from]; delete d.flagColors[from]; }
   for (const k of Object.keys(d.flagged || {})) if (d.flagged[k] === from) d.flagged[k] = to;
 }
 
@@ -474,6 +480,15 @@ export function defaultFlagName(dev, ch) {
   const alt = `${base} · ${dev}`;
   for (let i = 1; ; i++) if (!flagOwner(i > 1 ? `${alt} ${i}` : alt, own)) return i > 1 ? `${alt} ${i}` : alt;
 }
+/** A flag's colour: the one set for it, else its source device's colour (when wires are coloured by source). */
+export function flagColor(tk) {
+  return S.design.flagColors?.[tk] || (colorWires() ? deviceColor(splitTxKey(tk)[0]) : null);
+}
+/** Set an output flag's own colour, or clear it (null) to follow its source device again. Caller checkpoints. */
+export function setFlagColor(tk, color) {
+  S.design.flagColors ||= {};
+  if (color) S.design.flagColors[tk] = color; else delete S.design.flagColors[tk];
+}
 /** Name (or rename) an output's flag. Caller checkpoints. */
 export function setFlagName(dev, ch, name) {
   S.design.flags ||= {};
@@ -496,12 +511,13 @@ export function unflagRoutes(keys, keepNames = false) {
   for (const k of keys) { if (S.design.flagged?.[k]) touched.add(S.design.flagged[k]); delete S.design.flagged?.[k]; }
   if (keepNames) return;
   const routes = effectiveRoutes();
-  for (const tk of touched) if (![...routes].some(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk)) delete S.design.flags[tk];
+  for (const tk of touched) if (![...routes].some(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk)) { delete S.design.flags[tk]; delete S.design.flagColors?.[tk]; }
 }
 /** Remove an output's flag: its flag routes are drawn as wires again. Caller checkpoints. */
 export function removeFlag(tk) {
   for (const k of Object.keys(S.design.flagged || {})) if (S.design.flagged[k] === tk) delete S.design.flagged[k];
   delete S.design.flags?.[tk];
+  delete S.design.flagColors?.[tk];
 }
 
 // ---------- persistence ----------
@@ -526,6 +542,7 @@ export function loadDesign(obj) {
   for (const k of Object.keys(d)) if (o[k] === undefined) o[k] = d[k];
   o.version = 2;
   o.page = Math.min(Math.max(0, o.page || 0), o.pages.length - 1);
+  emit('leave-page');
   S.design = withPageAccessors(o);
   S.history = []; S.future = [];
   S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
@@ -581,6 +598,7 @@ function cleanDesign(o) {
   o.colors = cleanMap(o.colors, (v) => typeof v === 'string' && HEX.test(v));
   o.flags = cleanMap(o.flags, (v, k) => typeof v === 'string' && k.includes('\u0001'));
   o.flagged = cleanMap(o.flagged, (v, k) => typeof v === 'string' && isRKey(k));
+  o.flagColors = cleanMap(o.flagColors, (v, k) => typeof v === 'string' && HEX.test(v) && k.includes('\u0001'));
   o.ackIssues = cleanMap(o.ackIssues, (v) => v === true);
   o.chLabels = cleanMap(o.chLabels, isObj, (m) => ({ rx: cleanMap(m.rx, (v) => typeof v === 'string'), tx: cleanMap(m.tx, (v) => typeof v === 'string') }));
   const chans = (a) => (Array.isArray(a) ? a : []).filter((c) => isObj(c) && Number.isInteger(c.num)).map((c) => ({ num: c.num, name: strOr(c.name, String(c.num)) }));

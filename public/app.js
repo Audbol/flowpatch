@@ -1,6 +1,6 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagRoutes, unflagRoutes, removeFlag } from './state.js';
-import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG, connectToFlag } from './canvas.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagColor, setFlagColor, flagRoutes, unflagRoutes, removeFlag } from './state.js';
+import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG, connectToFlag, focusInfo, openFocus, closeFocus, swapFocus } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
 const $ = (s) => document.querySelector(s);
@@ -18,7 +18,8 @@ setMode(S.mode, true);
 setView('canvas');
 
 on('render', () => { renderDevList(); renderProps(); renderChrome(); });
-on('selection', () => { propsDevice = null; renderProps(true); });
+on('selection', () => { propsDevice = null; renderProps(true); renderFocusBar(); });
+on('focus', renderFocusBar);
 on('view', renderChrome);
 on('toast', ({ msg, level }) => {
   const t = document.createElement('div'); t.className = `toast ${level}`; t.textContent = msg;
@@ -104,6 +105,7 @@ async function command(c) {
     case 'zoom-out': zoomBy(0.8); break;
     case 'fit': zoomToFit(); break;
     case 'arrange': autoArrange(); break;
+    case 'expand': expandSelection(); break;
     case 'refresh': api('/api/refresh', {}).then(() => toast('Scanning network…')); break;
     case 'place-all': placeAll(); break;
     case 'more': showMoreMenu(); break;
@@ -141,6 +143,7 @@ function setMode(m, silent) {
 }
 
 function setView(v) {
+  if (v !== 'canvas') closeFocus();
   S.view = v; emit('set-view', v);
   $('#canvas').style.display = v === 'canvas' ? '' : 'none';
   $('#matrix').hidden = v !== 'matrix';
@@ -154,6 +157,7 @@ function renderChrome() {
   renderSnapshots();
   renderIssues();
   renderClockChip();
+  renderFocusBar();
   document.querySelectorAll('#mode-seg button').forEach((b) => b.classList.toggle('active', b.dataset.mode === S.mode));
   document.querySelectorAll('#view-seg button').forEach((b) => b.classList.toggle('active', b.dataset.view === S.view));
   $('#zoom-label').textContent = `${Math.round(S.design.view.k * 100)}%`;
@@ -349,7 +353,10 @@ function renderProps(force) {
   if (force !== true && el.contains(a) && a.matches('input:not([type=checkbox]):not([type=button]), textarea, select')) return;
   const sel = [...S.sel.objects].map((id) => S.design.objects.find((o) => o.id === id)).filter(Boolean);
   if (S.sel.wire) return void (el.innerHTML = wireProps(S.sel.wire));
-  if (sel.length > 1) return void (el.innerHTML = `<p class="muted">${sel.length} objects selected.</p><button class="wide" data-pcmd="del">Remove from design</button>`);
+  if (sel.length > 1) {
+    const two = sel.filter((o) => o.type === 'device').length === 2;
+    return void (el.innerHTML = `<p class="muted">${sel.length} objects selected.</p>${focusInfo() ? '' : `${two ? '<button class="wide primary" data-pcmd="expand" title="Both devices side by side, large, with every channel. Esc closes it.">⤢ Expanded view</button>' : ''}<button class="wide" data-pcmd="del">Remove from design</button>`}`);
+  }
   const o = sel[0];
   if (o?.type === 'text') return void (el.innerHTML = `<label>Text<input data-prop="text" value="${esc(o.text)}"></label><label>Size<input type="number" data-prop="size" value="${o.size || 16}" min="8" max="96"></label><label>Color<input type="color" data-prop="color" value="${o.color || '#22303f'}"></label>`);
   if (o?.type === 'group') return void (el.innerHTML = `<label>Label<input data-prop="label" value="${esc(o.label)}"></label><label>Color<input type="color" data-prop="color" value="${o.color || '#6b8fb8'}"></label><p class="muted">Moving a group moves everything inside it.</p>`);
@@ -476,6 +483,7 @@ $('#props').addEventListener('input', (e) => {
 $('#props').addEventListener('click', (e) => {
   const b = e.target.closest('[data-pcmd]'); if (!b) return;
   if (b.dataset.pcmd === 'del') deleteSelection();
+  if (b.dataset.pcmd === 'expand') expandSelection();
   if (b.dataset.pcmd === 'color') { checkpoint(); setDeviceColor(b.dataset.dev, b.dataset.c); renderProps(); return; }
   if (b.dataset.pcmd === 'lock') { setLocked([b.dataset.dev], !isLocked(b.dataset.dev)); renderProps(); renderChrome(); }
   if (b.dataset.pcmd === 'wflag') {
@@ -532,6 +540,7 @@ function showContextMenu({ x, y, hit, world }) {
       const devs = [...S.sel.objects].map((id) => S.design.objects.find((q) => q.id === id)).filter((q) => q?.type === 'device').map((q) => q.device);
       const lockAll = !devs.every(isLocked);
       items.push([`${lockAll ? '🔒 Lock' : '🔓 Unlock'}${devs.length > 1 ? ` ${devs.length} devices` : ' device'}`, () => { setLocked(devs, lockAll); renderProps(); renderChrome(); }]);
+      if (!focusInfo() && devs.length === 2) items.push(['⤢ Expanded view of these two', expandSelection]);
       items.push(null);
       if (settable(netDevice(o.device))) items.push(['Identify (flash its LEDs)', () => identifyDevice(o.device)]);
       items.push(['Rename label…', () => editLabel(o)]);
@@ -540,14 +549,19 @@ function showContextMenu({ x, y, hit, world }) {
       items.push(['Wire 1:1 from…', () => pickSource(o.device)]);
       items.push(...wireLockItems(deviceInfo(o.device).rx.map((c) => rkey(o.device, c.num)).filter((k) => effectiveRoutes().has(k) || S.design.wireLocks?.[k]), 'input wire'));
       items.push(null);
-      items.push([o.show === 'used' ? 'Show all channels' : 'Show only connected channels', () => { checkpoint(); o.show = o.show === 'used' ? 'all' : 'used'; changed(); }]);
-      items.push([o.wires === 'labels' ? 'Draw wires as lines' : 'Show wires as labels', () => { checkpoint(); o.wires = o.wires === 'labels' ? 'lines' : 'labels'; changed(); }]);
-      items.push(null);
+      if (!focusInfo()) {
+        items.push([o.show === 'used' ? 'Show all channels' : 'Show only connected channels', () => { checkpoint(); o.show = o.show === 'used' ? 'all' : 'used'; changed(); }]);
+        items.push([o.wires === 'labels' ? 'Draw wires as lines' : 'Show wires as labels', () => { checkpoint(); o.wires = o.wires === 'labels' ? 'lines' : 'labels'; changed(); }]);
+        items.push(null);
+      }
     } else items.push(['Edit text…', () => editLabel(o)]);
-    items.push(['Copy', doCopy], ['Duplicate', () => doPaste(duplicateSelection())]);
-    if (S.sel.objects.size > 1) { items.push(null); items.push(...alignItems()); }
-    items.push(null);
-    items.push(['Remove from this page', () => deleteSelection()]);
+    if (focusInfo()) items.push(['⇄ Swap sides', swapFocus], ['✕ Close expanded view', closeFocus]);
+    else {
+      items.push(['Copy', doCopy], ['Duplicate', () => doPaste(duplicateSelection())]);
+      if (S.sel.objects.size > 1) { items.push(null); items.push(...alignItems()); }
+      items.push(null);
+      items.push(['Remove from this page', () => deleteSelection()]);
+    }
   } else if (hit.kind === 'tag') {
     items.push([`Go to ${hit.el.dataset.dev}`, () => focusDevice(hit.el.dataset.dev)]);
   } else if (hit.kind === 'flag') {
@@ -557,18 +571,19 @@ function showContextMenu({ x, y, hit, world }) {
       const locked = !!wireLock(...splitKey(hit.key));
       items.push(['Show as wire', () => showAsWires([hit.key])]);
       items.push([`Go to ${sd}`, () => focusDevice(sd)]);
-      items.push([`Rename flag “${name}”…`, () => flagDialog(sd, sc)]);
+      items.push([`Edit flag “${name}” (name, colour)…`, () => flagDialog(sd, sc)]);
       items.push(['Connect to another flag…', () => connectFlagDialog([{ dev: splitKey(hit.key)[0], num: splitKey(hit.key)[1] }])]);
       items.push(null, ...wireLockItems([hit.key]));
       items.push([locked ? 'Disconnect (unlock it first)' : 'Disconnect', () => deleteSelection(), !locked]);
     } else {
       const dests = [...effectiveRoutes()].filter(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk).map(([k]) => k);
-      items.push([`Rename flag “${name}”…`, () => flagDialog(sd, sc)]);
+      items.push([`Edit flag “${name}” (name, colour)…`, () => flagDialog(sd, sc)]);
       items.push([dests.length ? `Remove flag: draw its ${dests.length === 1 ? 'wire' : `${dests.length} wires`} again` : 'Remove flag', () => { checkpoint(); removeFlag(tk); changed(); }]);
       const devs = [...new Set(dests.map((k) => splitKey(k)[0]))].filter((d) => d !== sd);
       if (devs.length) items.push(null, ...devs.slice(0, 10).map((d) => [`Go to ${d}`, () => focusDevice(d)]));
     }
   } else {
+    if (focusInfo()) items.push(['⇄ Swap sides', swapFocus], ['✕ Close expanded view', closeFocus], null);
     items.push(['Add text label', () => addAnnotation('text', world.x, world.y)]);
     items.push(['Add group box', () => addAnnotation('group', world.x, world.y)]);
     items.push(['Paste', doPaste]);
@@ -611,7 +626,7 @@ function flagPinItems(pins, hit, po) {
     const ch = deviceInfo(po.device).tx.find((c) => c.num === hit.num)?.name;
     if (!ch) return [];
     const nm = flagName(po.device, ch);
-    items.push([nm ? `⚑ Rename flag “${nm}”…` : '⚑ Add signal flag…', () => flagDialog(po.device, ch)]);
+    items.push([nm ? `⚑ Edit flag “${nm}” (name, colour)…` : '⚑ Add signal flag…', () => flagDialog(po.device, ch)]);
     const wires = [...routes].filter(([k, r]) => r.txDevice === po.device && r.txChannel === ch && !isFlagRoute(k, r)).map(([k]) => k);
     if (wires.length) items.push([`⚑ Show its ${wires.length === 1 ? 'wire' : `${wires.length} wires`} as flags`, () => showAsFlags(wires)]);
   }
@@ -623,10 +638,16 @@ function flagDialog(dev, ch, keys = []) {
   const routes = effectiveRoutes();
   const others = keys.length ? [...routes].filter(([k, r]) => r.txDevice === dev && r.txChannel === ch && !keys.includes(k) && !isFlagRoute(k, r)).map(([k]) => k) : [];
   const txc = deviceInfo(dev).tx.find((c) => c.name === ch);
-  const title = keys.length ? 'Show the wire as a flag' : cur ? 'Rename flag' : 'Add a signal flag';
+  const title = keys.length ? 'Show the wire as a flag' : cur ? 'Edit flag' : 'Add a signal flag';
+  const own = S.design.flagColors?.[tk] || '', auto = deviceColor(dev);
+  let pick = own;
   modal(`<h3>${title}</h3>
     <p class="muted">Source: <b>${esc(dev)}</b> · output ${txc ? txc.num : ''} ${esc(ch)}. ${keys.length ? 'The wire is replaced by a flag at each end. ' : ''}To connect more inputs to it, drag from the output's flag to an input, or right-click an input → Connect to flag.</p>
     <label>Flag name<input id="flag-name" value="${esc(cur || defaultFlagName(dev, ch))}" maxlength="40" spellcheck="false"></label>
+    <div class="colrow" id="flag-colors"><span class="muted">Colour</span>
+      <button type="button" class="sw auto${own ? '' : ' on'}" data-fc="" style="background:${auto}" title="Automatic: the colour of ${esc(dev)}, like its wires">A</button>
+      ${PALETTE.map((c) => `<button type="button" class="sw${own === c ? ' on' : ''}" data-fc="${c}" style="background:${c}" title="${c}"></button>`).join('')}
+      <input type="color" id="flag-color" value="${own || auto}" title="Any colour"></div>
     ${others.length ? `<label><input type="checkbox" id="flag-all" style="display:inline;width:auto"> Also show the other ${others.length} wire${others.length > 1 ? 's' : ''} from this output as the flag</label>` : ''}
     <p class="warn" id="flag-err" hidden></p>`,
   'OK', () => {
@@ -637,10 +658,15 @@ function flagDialog(dev, ch, keys = []) {
     if (owner) { const [od, oc] = splitTxKey(owner); return fail(`“${name}” is already the flag of ${od} · ${oc}. Flag names must be unique.`); }
     checkpoint();
     setFlagName(dev, ch, name);
+    setFlagColor(tk, pick);
     const all = [...keys, ...($('#flag-all')?.checked ? others : [])];
     flagRoutes(all.map((k) => { const [d, n] = splitKey(k); return { rxDevice: d, rxChannel: n, txDevice: dev, txChannel: ch }; }));
     changed();
   });
+  const row = $('#flag-colors');
+  const mark = () => row.querySelectorAll('.sw').forEach((b) => b.classList.toggle('on', b.dataset.fc === pick));
+  row.addEventListener('click', (e) => { const b = e.target.closest('[data-fc]'); if (b) { pick = b.dataset.fc; mark(); } });
+  $('#flag-color').addEventListener('input', (e) => { pick = e.target.value; mark(); });
   setTimeout(() => { $('#flag-name').focus(); $('#flag-name').select(); }, 0);
 }
 /** Draw these connections (input keys) as flags, each named after its source. */
@@ -1309,11 +1335,40 @@ window.addEventListener('keydown', (e) => {
   else if (mod && e.key === 'PageDown') { e.preventDefault(); switchPage(S.design.page + 1); }
   else if (mod && e.key === 'PageUp') { e.preventDefault(); switchPage(S.design.page - 1); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && S.view === 'canvas') { e.preventDefault(); deleteSelection(); }
-  else if (e.key === 'Escape') { S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = []; hideMenu(); render(); renderProps(); }
+  else if (e.key === 'Escape') {
+    const menuOpen = !$('#menu').hidden;
+    hideMenu();
+    if (!menuOpen && focusInfo()) { closeFocus(); return; }
+    S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = []; render(); renderProps();
+  }
   else if (e.key === 'f' && !mod) zoomToFit();
   else if (e.key === 'l' && !mod && S.view === 'canvas') toggleSelectedWireLocks();
 });
 window.addEventListener('resize', () => emit('view'));
+
+// ---------- expanded view: two devices side by side ----------
+function selectedDeviceIds() { return [...S.sel.objects].filter((id) => S.design.objects.find((o) => o.id === id)?.type === 'device'); }
+function expandSelection() {
+  if (focusInfo()) { closeFocus(); return; }
+  const ids = selectedDeviceIds();
+  if (ids.length !== 2) { toast('Select two devices first: click one, then Ctrl-click the other'); return; }
+  if (S.view !== 'canvas') setView('canvas');
+  openFocus(ids);
+}
+function renderFocusBar() {
+  const f = focusInfo(), bar = $('#focus-bar'), btn = $('#expand-btn');
+  if (!bar || !btn) return;
+  btn.classList.toggle('active', !!f);
+  btn.disabled = !f && selectedDeviceIds().length !== 2;
+  btn.title = f ? 'Close the expanded view (Esc)' : 'Expanded view: select two devices (click one, Ctrl-click the other) to see them side by side, large, with every channel';
+  bar.hidden = !f || S.view !== 'canvas';
+  if (f) bar.innerHTML = `<span class="ico">⤢</span><b title="${esc(f[0])}">${esc(f[0])}</b><span class="arrow">⇄</span><b title="${esc(f[1])}">${esc(f[1])}</b>
+    <button data-fcmd="swap" title="Swap sides">⇄ Swap</button><button class="primary" data-fcmd="close" title="Back to the page (Esc)">✕ Close</button>`;
+}
+$('#focus-bar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-fcmd]'); if (!b) return;
+  if (b.dataset.fcmd === 'swap') swapFocus(); else closeFocus();
+});
 function toggleSelectedWireLocks() {
   const keys = S.sel.wire ? [S.sel.wire] : wireKeysOfPins(S.sel.pins);
   if (!keys.length) return;

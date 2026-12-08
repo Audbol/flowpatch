@@ -80,4 +80,23 @@ await t('designs saved without flags load with empty flag maps', () => {
   assert.deepStrictEqual([S.design.flags, S.design.flagged], [{}, {}]);
 });
 
+await t('a flag takes its source device colour unless it has its own; the colour follows renames and goes with the flag', async () => {
+  reset(); route(1, 'MIC', 'Vox');
+  st.flagRoutes([{ rxDevice: 'AMP', rxChannel: 1, txDevice: 'MIC', txChannel: 'Vox' }]);
+  const tk = () => st.txKey(S.design.flags[st.txKey('STAGE', 'Vocal')] ? 'STAGE' : 'MIC', S.design.flags[st.txKey('STAGE', 'Vocal')] ? 'Vocal' : 'Vox');
+  assert.strictEqual(st.flagColor(tk()), st.deviceColor('MIC'));
+  S.design.colorWires = false;
+  assert.strictEqual(st.flagColor(tk()), null, 'plain wires: plain flags');
+  st.checkpoint(); st.setFlagColor(tk(), '#123456');
+  assert.strictEqual(st.flagColor(tk()), '#123456', 'its own colour shows either way');
+  await st.undo();
+  assert.strictEqual(st.flagColor(tk()), null);
+  await st.redo();
+  st.renameDeviceInDesign('MIC', 'STAGE'); st.renameTxChannelInDesign('STAGE', 'Vox', 'Vocal');
+  assert.strictEqual(st.flagColor(tk()), '#123456');
+  st.removeFlag(tk());
+  assert.deepStrictEqual(S.design.flagColors, {});
+  delete S.design.colorWires;
+});
+
 console.log(`\n${n} flag tests passed`);

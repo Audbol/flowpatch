@@ -1,5 +1,5 @@
 // Tesira-style design canvas: device objects with RX (input) / TX (output) nodes, wires = Dante subscriptions.
-import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken, txKey, splitTxKey, flagName, isFlagRoute, flagRoutes, unflagRoutes } from './state.js';
+import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken, txKey, splitTxKey, flagName, flagColor, isFlagRoute, flagRoutes, unflagRoutes } from './state.js';
 import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage, placedDeviceNames, cleanObject } from './state.js';
 
 const W = 240, HEAD = 36, ROW = 17, PAD = 6, GRID = 10;
@@ -41,6 +41,7 @@ export function initCanvas(el) {
   window.addEventListener('blur', () => { spaceDown = false; svg.classList.remove('panning'); });
   on('set-view', (v) => { if (v === 'canvas' && fitPending) { fitPending = false; setTimeout(zoomToFit, 0); } });
   on('render', render);
+  on('leave-page', () => closeFocus());
 }
 
 const isTyping = (e) => /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable;
@@ -65,7 +66,7 @@ export function objSize(o) {
   if (o.type === 'device') {
     const v = visibleChans(o, deviceInfo(o.device));
     const rows = Math.max(v.rx.length, v.tx.length, 1);
-    return { w: W, h: HEAD + PAD * 2 + rows * ROW };
+    return { w: blockW(o), h: HEAD + PAD * 2 + rows * ROW };
   }
   if (o.type === 'text') return { w: Math.max(40, (o.text || '').length * (o.size || 16) * 0.58), h: (o.size || 16) * 1.4 };
   return { w: o.w, h: o.h };
@@ -74,14 +75,70 @@ function pinPos(o, side, num) {
   const v = visibleChans(o, deviceInfo(o.device));
   const i = (side === 'rx' ? v.rx : v.tx).findIndex((c) => c.num === num);
   if (i < 0) return null;
-  return { x: o.x + (side === 'rx' ? 0 : W), y: o.y + HEAD + PAD + i * ROW + ROW / 2 };
+  return { x: o.x + (side === 'rx' ? 0 : blockW(o)), y: o.y + HEAD + PAD + i * ROW + ROW / 2 };
 }
 function toWorld(e) {
   const r = svg.getBoundingClientRect(); const v = S.design.view;
   return { x: (e.clientX - r.left - v.x) / v.k, y: (e.clientY - r.top - v.y) / v.k };
 }
-const objById = (id) => S.design.objects.find((o) => o.id === id);
-const deviceObj = (name) => S.design.objects.find((o) => o.type === 'device' && o.device === name);
+const objById = (id) => objs().find((o) => o.id === id);
+const deviceObj = (name) => objs().find((o) => o.type === 'device' && o.device === name);
+
+// ---------- expanded view ----------
+// Two devices side by side, large, with every channel shown. Only the wires between them are drawn (their
+// flags too, as wires); connections to other devices show as labels. The blocks are stand-ins: nothing in the
+// design moves, and closing (Esc) returns to the page as it was. Routing works as everywhere else.
+const FW = 320, FGAP = 240;
+let focus = null; // { ids: [left, right] (object ids on this page), saved: the page's view }
+const blockW = (o) => o.fw || W;
+function focusObjs() {
+  const [a, b] = focus.ids.map((id) => S.design.objects.find((o) => o.id === id));
+  if (a?.type !== 'device' || b?.type !== 'device') return null;
+  return [{ ...a, x: 0, y: 0, show: 'all', wires: 'lines', fw: FW }, { ...b, x: FW + FGAP, y: 0, show: 'all', wires: 'lines', fw: FW }];
+}
+/** Objects drawn and hit-tested: the expanded view's two blocks, or the page. */
+const objs = () => (focus && focusObjs()) || S.design.objects;
+/** [left device, right device] while the expanded view is open, else null. */
+export const focusInfo = () => (focus && focusObjs()?.map((o) => o.device)) || null;
+/** Open the expanded view of two device objects (ids). The one that feeds the other more goes on the left. */
+export function openFocus(ids) {
+  const list = ids.map((id) => S.design.objects.find((o) => o.id === id));
+  if (list.length !== 2 || list.some((o) => o?.type !== 'device')) return false;
+  const routes = [...effectiveRoutes()];
+  const feeds = (tx, rx) => routes.filter(([k, r]) => r.txDevice === tx && splitKey(k)[0] === rx).length;
+  const [a, b] = list;
+  const order = feeds(b.device, a.device) > feeds(a.device, b.device) ? [b, a] : [a, b];
+  if (!focus) focus = { ids: [], saved: S.design.view };
+  focus.ids = order.map((o) => o.id);
+  S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
+  hideInfo();
+  fitFocus();
+  emit('focus'); emit('selection');
+  return true;
+}
+export function swapFocus() {
+  if (!focus) return;
+  focus.ids.reverse(); S.sel.pins = [];
+  render(); emit('focus'); emit('selection');
+}
+export function closeFocus() {
+  if (!focus) return;
+  const saved = focus.saved; focus = null;
+  S.design.view = saved;
+  S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
+  hideInfo();
+  render(); emit('focus'); emit('view'); emit('selection');
+}
+/** Fit the two blocks to the width of the canvas, from the top, with room for the labels beside them
+ *  when the canvas is wide enough (else the blocks get the space: pan sideways to read the labels). */
+function fitFocus() {
+  const r = svg.getBoundingClientRect();
+  const fit = (m) => (r.width - 24) / (FW * 2 + FGAP + 2 * m);
+  const m = fit(170) >= 0.9 ? 170 : 24;
+  const k = Math.min(1.8, Math.max(0.25, fit(m)));
+  S.design.view = { k, x: (r.width - (FW * 2 + FGAP) * k) / 2, y: 64 };
+  render(); emit('view');
+}
 
 /** Arrowheads showing signal direction: one entering the input, one on the long vertical run. */
 function wireArrows(a, b, stagger) {
@@ -210,6 +267,7 @@ export function connectToFlag(inputs, tk) {
 // ---------- render ----------
 export function render() {
   if (!svg) return;
+  if (focus && !focusObjs()) { const v = focus.saved; focus = null; S.design.view = v; emit('focus'); } // a block went away (undo)
   usageCache = null; infoKey = '';
   const v = S.design.view;
   world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.k})`);
@@ -219,7 +277,7 @@ export function render() {
 
   // groups
   let g = '';
-  for (const o of S.design.objects.filter((x) => x.type === 'group')) {
+  for (const o of objs().filter((x) => x.type === 'group')) {
     const sel = S.sel.objects.has(o.id) ? ' selected' : '';
     g += `<g class="obj group${sel}" data-kind="obj" data-id="${o.id}">
       <rect class="group-box" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="6" style="--gc:${o.color || '#6b8fb8'}"/>
@@ -244,7 +302,7 @@ export function render() {
     const txc = deviceInfo(r.txDevice).tx.find((c) => c.name === r.txChannel);
     if (ro) connectedRx.add(`${rxDev}|${rxNum}`);
     if (to && txc) connectedTx.add(`${r.txDevice}|${txc.num}`);
-    if (isFlagRoute(k, r)) {
+    if (isFlagRoute(k, r) && !(focus && ro && to)) { // the expanded view draws its two devices' connections as wires
       if (ro) flagIn.set(`${rxDev}|${rxNum}`, { k, r, name: flagName(r.txDevice, r.txChannel) || r.txChannel });
       if (to && txc) { const key = `${r.txDevice}|${txc.num}`; if (!flagOut.has(key)) flagOut.set(key, []); flagOut.get(key).push(r); }
       continue;
@@ -260,7 +318,7 @@ export function render() {
       rxTags.set(`${rxDev}|${rxNum}`, { text: `${S.design.wireLocks?.[k] && !lockBroken(k, routes) ? '🔒 ' : ''}${r.txDevice} · ${r.txChannel}${where ? ` (${where})` : ''}`, state: r.state, target: r.txDevice, color: colorWires() && r.state === 'ok' ? deviceColor(r.txDevice) : null });
     }
     // label at the sending end, when the receiver is in the design (this page as labels, or another page)
-    if (to && txc && (ro || pageName(rxDev))) {
+    if (to && txc && (ro || pageName(rxDev) || (focus && pageOfDevice(rxDev) >= 0))) {
       const key = `${r.txDevice}|${txc.num}`;
       if (!txTags.has(key)) txTags.set(key, []);
       const where = !ro ? pageName(rxDev) : null;
@@ -280,6 +338,11 @@ export function render() {
     if (locked) badged.add(k);
     return `<g class="wire st-${r.state}${S.sel.wire === k ? ' selected' : ''}${dirOf(r.txDevice, l.rxDev)}${wc ? ' colored' : ''}${locked ? ' wlocked' : ''}${extra}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${arrows}"/>${locked ? padlock(b.x - 22, b.y) : ''}</g>`;
   };
+  const fBottom = focus ? Math.max(...objs().map((o) => objSize(o).h)) : 0;
+  const around = (a, b, j) => {
+    const y = (a.y + b.y) / 2 < fBottom / 2 ? -18 - j * 5 : fBottom + 18 + j * 5;
+    return `M${a.x} ${a.y}H${a.x + 16 + j * 4}V${y}H${b.x - 16 - j * 4}V${b.y}H${b.x}`;
+  };
   // separate wires: spread their vertical runs evenly so they don't sit on top of each other
   const drawSeparate = (g, extra = () => '') => {
     if (!g.length) return;
@@ -290,7 +353,8 @@ export function render() {
     g.forEach((l, j) => {
       const jj = down ? g.length - 1 - j : j;
       const stagger = g.length > 1 ? Math.round(-span / 2 + (span * jj) / (g.length - 1)) : 0;
-      w += wireEl(l, wirePath(l.a, l.b, stagger), wireArrows(l.a, l.b, stagger), extra(l));
+      const d = focus && l.b.x - l.a.x <= 40 ? around(l.a, l.b, jj) : wirePath(l.a, l.b, stagger);
+      w += wireEl(l, d, wireArrows(l.a, l.b, stagger), extra(l));
     });
   };
   for (const [pair, all] of groups) {
@@ -299,7 +363,7 @@ export function render() {
     // (e.g. 4 -> 5 and 5 -> 4) is split off and drawn as its own wire so it stands out.
     const runs = seqRuns(all);
     const tx = all[0].r.txDevice, rx = all[0].rxDev;
-    const trunked = runs.filter((g) => bundlesOn() && g.length >= BUNDLE_MIN && tx !== rx);
+    const trunked = runs.filter((g) => bundlesOn() && !focus && g.length >= BUNDLE_MIN && tx !== rx);
     const loose = runs.filter((g) => !trunked.includes(g));
     const odd = new Set(loose.filter((g) => g.length === 1).map((g) => g[0].k)); // wires that continue no sequence
     for (const g of trunked) {
@@ -345,13 +409,14 @@ export function render() {
 
   // objects
   let s = '';
-  for (const o of S.design.objects) {
+  for (const o of objs()) {
     const sel = S.sel.objects.has(o.id) ? ' selected' : '';
     if (o.type === 'text') {
       s += `<g class="obj textobj${sel}" data-kind="obj" data-id="${o.id}"><rect class="sel-box" x="${o.x - 4}" y="${o.y - 2}" width="${objSize(o).w + 8}" height="${objSize(o).h + 4}"/><text x="${o.x}" y="${o.y + (o.size || 16)}" style="font-size:${o.size || 16}px;fill:${o.color || 'var(--ink)'}">${esc(o.text)}</text></g>`;
       continue;
     }
     if (o.type !== 'device') continue;
+    const W = blockW(o), nameLen = o.fw ? 26 : 12; // the expanded view's blocks are wider, with longer names
     const d = deviceInfo(o.device);
     const vis = visibleChans(o, d);
     const { h } = objSize(o);
@@ -370,7 +435,7 @@ export function render() {
       <text class="sub" x="${o.x + 24}" y="${o.y + 30}">${esc(trunc(`${d.model || ''}${o.label ? ' · ' + d.name : ''}`, ck ? 21 : 30))}</text>
       ${ck ? `<g class="clk ${ck.role === 'leader' ? 'lead' : 'follow'}"><title>${esc(ck.role === 'leader' ? `Clock leader${ck.preferred ? ' (preferred)' : ''}` : 'Clock follower')}</title><rect x="${o.x + W - 66}" y="${o.y + 22}" width="60" height="11" rx="5.5"/><text x="${o.x + W - 36}" y="${o.y + 30.5}" text-anchor="middle">${ck.role === 'leader' ? `${ck.preferred ? '★ ' : ''}LEADER` : 'FOLLOWER'}</text></g>` : ''}
       <text class="cnt" x="${o.x + W - (locked ? 46 : 26)}" y="${o.y + 17}" text-anchor="end">${collapsed ? `${vis.rx.length}/${d.rx.length}×${vis.tx.length}/${d.tx.length}` : `${d.rx.length}×${d.tx.length}`}</text>
-      <g class="toggle" data-kind="toggle" data-id="${o.id}"><title>${collapsed ? 'Show all channels' : 'Show only connected channels'}</title><rect x="${o.x + W - 22}" y="${o.y + 5}" width="16" height="16" rx="3"/><text x="${o.x + W - 14}" y="${o.y + 17}" text-anchor="middle">${collapsed ? '▸' : '▾'}</text></g>
+      ${o.fw ? '' : `<g class="toggle" data-kind="toggle" data-id="${o.id}"><title>${collapsed ? 'Show all channels' : 'Show only connected channels'}</title><rect x="${o.x + W - 22}" y="${o.y + 5}" width="16" height="16" rx="3"/><text x="${o.x + W - 14}" y="${o.y + 17}" text-anchor="middle">${collapsed ? '▸' : '▾'}</text></g>`}
       <line class="divider" x1="${o.x + W / 2}" y1="${o.y + HEAD + 3}" x2="${o.x + W / 2}" y2="${o.y + h - 3}"/>`;
     vis.rx.forEach((c, idx) => {
       const y = o.y + HEAD + PAD + idx * ROW + ROW / 2;
@@ -380,7 +445,7 @@ export function render() {
       if (idx % 2) s += `<rect class="stripe" x="${o.x + 1}" y="${y - ROW / 2}" width="${W - 2}" height="${ROW}"/>`;
       if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|rx|${c.num}" x="${o.x + 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/><rect class="mpk" x="${o.x + 2}" y="${y + ROW / 2 - 4}" width="2" height="3" visibility="hidden"/>`;
       const rl = chLabel(d.name, 'rx', c.num);
-      s += `<text class="ch rx${rl ? ' lbl' : ''}" x="${o.x + 12}" y="${y + 4}"><tspan class="num">${c.num}</tspan> ${esc(trunc(rl || c.name, 12))}</text>`;
+      s += `<text class="ch rx${rl ? ' lbl' : ''}" x="${o.x + 12}" y="${y + 4}"><tspan class="num">${c.num}</tspan> ${esc(trunc(rl || c.name, nameLen))}</text>`;
       // a locked input whose wire isn't drawn with its padlock (labels, another page, or the lock is broken)
       const lk = S.design.wireLocks?.[rkey(d.name, c.num)];
       if (lk && !badged.has(rkey(d.name, c.num))) {
@@ -391,7 +456,7 @@ export function render() {
       const fin = flagIn.get(`${d.name}|${c.num}`);
       if (fin) {
         const { k: fk, r: fr } = fin;
-        s += flagEl({ side: 'rx', x: o.x, y, name: fin.name, state: fr.state, color: colorWires() && fr.state === 'ok' ? deviceColor(fr.txDevice) : null, sel: S.sel.wire === fk,
+        s += flagEl({ side: 'rx', x: o.x, y, name: fin.name, state: fr.state, color: flagColor(txKey(fr.txDevice, fr.txChannel)), sel: S.sel.wire === fk,
           data: `data-key="${esc(fk)}" data-tx="${esc(txKey(fr.txDevice, fr.txChannel))}" data-dev="${esc(fr.txDevice)}"` }).html;
       }
       s += `<g class="pin rx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="rx" data-num="${c.num}"><rect class="phit" x="${o.x - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x - 4}" y="${y - 4}" width="8" height="8"/></g>`;
@@ -404,13 +469,13 @@ export function render() {
       if (idx % 2 && idx >= vis.rx.length) s += `<rect class="stripe" x="${o.x + 1}" y="${y - ROW / 2}" width="${W - 2}" height="${ROW}"/>`;
       if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|tx|${c.num}" data-r="${o.x + W - 2}" x="${o.x + W - 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/><rect class="mpk" x="${o.x + W - 4}" y="${y + ROW / 2 - 4}" width="2" height="3" visibility="hidden"/>`;
       const tl = chLabel(d.name, 'tx', c.num);
-      s += `<text class="ch tx${tl ? ' lbl' : ''}" x="${o.x + W - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tl || c.name, 12))} <tspan class="num">${c.num}</tspan></text>`;
+      s += `<text class="ch tx${tl ? ' lbl' : ''}" x="${o.x + W - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tl || c.name, nameLen))} <tspan class="num">${c.num}</tspan></text>`;
       let tagX = o.x + W + 12;
       const fname = flagName(d.name, c.name);
-      if (fname) {
+      if (fname && !(o.fw && !flagOut.has(`${d.name}|${c.num}`))) { // expanded view: only flags that lead elsewhere
         const outs = flagOut.get(`${d.name}|${c.num}`) || [];
         const worst = outs.reduce((st, r) => (STATE_RANK[r.state] > STATE_RANK[st] ? r.state : st), 'ok');
-        const f = flagEl({ side: 'tx', x: o.x + W, y, name: fname, count: outs.length, state: worst, color: colorWires() && worst === 'ok' ? dc : null,
+        const f = flagEl({ side: 'tx', x: o.x + W, y, name: fname, count: outs.length, state: worst, color: flagColor(txKey(d.name, c.name)),
           data: `data-id="${o.id}" data-num="${c.num}" data-tx="${esc(txKey(d.name, c.name))}" data-dev="${esc(d.name)}"` });
         s += f.html; tagX += f.w;
       }
@@ -560,7 +625,7 @@ function onDown(e) {
       if (g?.type === 'group') S.design.objects.forEach((o) => { if (o.type !== 'group' && inside(o, g)) moving.add(o.id); });
     }
     // locked devices stay where they are (selecting them still works)
-    drag = { type: 'move', start: p, items: [...moving].map(objById).filter((o) => o && !objLocked(o)).map((o) => ({ o, x: o.x, y: o.y })), moved: false };
+    drag = { type: 'move', start: p, items: focus ? [] : [...moving].map(objById).filter((o) => o && !objLocked(o)).map((o) => ({ o, x: o.x, y: o.y })), moved: false };
     if (same) return;
     render(); emit('selection'); return;
   }
@@ -646,13 +711,13 @@ function pinsInBox(d) {
   const x1 = Math.min(d.start.x, d.cur.x), y1 = Math.min(d.start.y, d.cur.y), x2 = Math.max(d.start.x, d.cur.x), y2 = Math.max(d.start.y, d.cur.y);
   if (x2 - x1 < 4 && y2 - y1 < 4) return [];
   const found = [];
-  for (const o of S.design.objects) {
+  for (const o of objs()) {
     if (o.type !== 'device') continue;
     const s = objSize(o);
     if (o.x >= x1 && o.y >= y1 && o.x + s.w <= x2 && o.y + s.h <= y2) return [];
     const v = visibleChans(o, deviceInfo(o.device));
     for (const side of ['rx', 'tx']) {
-      const px = o.x + (side === 'rx' ? 0 : W);
+      const px = o.x + (side === 'rx' ? 0 : blockW(o));
       if (px < x1 || px > x2) continue;
       v[side].forEach((c, i) => {
         const py = o.y + HEAD + PAD + i * ROW + ROW / 2;
@@ -682,7 +747,7 @@ function onUp(e) {
     const x1 = Math.min(d.start.x, d.cur.x), y1 = Math.min(d.start.y, d.cur.y), x2 = Math.max(d.start.x, d.cur.x), y2 = Math.max(d.start.y, d.cur.y);
     if (pinsInBox(d).length) { S.sel.objects.clear(); render(); emit('selection'); return; } // node selection, kept in S.sel.pins
     if (x2 - x1 > 4 || y2 - y1 > 4) {
-      for (const o of S.design.objects) {
+      for (const o of objs()) {
         const s = objSize(o);
         if (o.x < x2 && o.x + s.w > x1 && o.y < y2 && o.y + s.h > y1 && !(o.type === 'group' && !(o.x >= x1 && o.y >= y1 && o.x + o.w <= x2 && o.y + o.h <= y2))) S.sel.objects.add(o.id);
       }
@@ -748,6 +813,7 @@ function onDrop(e) {
   e.preventDefault();
   const name = e.dataTransfer.getData('text/x-device');
   const kind = e.dataTransfer.getData('text/x-annotation');
+  closeFocus();
   const p = toWorld(e);
   if (name) addDevice(name, p.x, p.y);
   if (kind) addAnnotation(kind, p.x, p.y);
@@ -755,6 +821,7 @@ function onDrop(e) {
 
 // ---------- commands used by the app shell ----------
 export function addDevice(name, x, y) {
+  closeFocus();
   if (deviceObj(name)) { const o = deviceObj(name); S.sel.objects = new Set([o.id]); centerOn(o); changed(); emit('selection'); return o; }
   checkpoint();
   if (x == null) { const c = viewCenter(); x = c.x - W / 2; y = c.y - 100; }
@@ -772,6 +839,7 @@ export function addDevice(name, x, y) {
 }
 
 export function addAnnotation(kind, x, y) {
+  closeFocus();
   checkpoint();
   if (x == null) { const c = viewCenter(); x = c.x; y = c.y; }
   const o = kind === 'group'
@@ -790,6 +858,7 @@ export function deleteSelection() {
   }
   if (S.sel.pins.length) { disconnectPins(S.sel.pins); S.sel.pins = []; return; }
   if (!S.sel.objects.size) return;
+  if (focus) { toast('Close the expanded view to remove blocks from the page'); return; }
   const keep = S.design.objects.filter((o) => S.sel.objects.has(o.id) && objLocked(o));
   if (keep.length) toast(`🔒 Locked, not removed: ${keep.map((o) => o.device).join(', ')}`, 'error');
   if (keep.length === S.sel.objects.size) return;
@@ -842,6 +911,7 @@ function centerOn(o) {
 
 let fitPending = false;
 export function zoomToFit() {
+  if (focus) { fitFocus(); return; }
   if (!S.design.objects.length) { S.design.view = { x: 60, y: 40, k: 1 }; changed(); return; }
   const box = svg.getBoundingClientRect();
   if (!box.width || !box.height) { fitPending = true; return; }
@@ -863,6 +933,7 @@ export function zoomBy(f) {
 /** Arrange by role: output-only devices on the left, devices with inputs and outputs in the middle,
  *  input-only devices on the right. Each column runs from the fewest channels to the most. */
 export function autoArrange() {
+  closeFocus();
   const devs = S.design.objects.filter((o) => o.type === 'device');
   if (!devs.length) return;
   checkpoint();
@@ -884,10 +955,11 @@ export function autoArrange() {
   changed(); zoomToFit();
 }
 
-export function selectAll() { S.sel.objects = new Set(S.design.objects.map((o) => o.id)); S.sel.wire = null; S.sel.pins = []; render(); emit('selection'); }
+export function selectAll() { S.sel.objects = new Set(objs().map((o) => o.id)); S.sel.wire = null; S.sel.pins = []; render(); emit('selection'); }
 
 /** Jump to a device: switch to the page it is on (if any), select it and center the view on it. */
 export function focusDevice(name) {
+  closeFocus();
   const i = pageOfDevice(name);
   if (i < 0) { emit('toast', { msg: `${name} is not placed on any page`, level: 'info' }); return; }
   switchPage(i);
@@ -906,6 +978,7 @@ export function copySelection() {
   return objs.length;
 }
 export function pasteClipboard(offset = 30) {
+  closeFocus();
   let items = clip;
   if (!items) { try { items = JSON.parse(localStorage.getItem('flowpatch.clipboard') || 'null'); } catch (_) {} }
   if (!items || !items.length) return { pasted: 0, skipped: 0 };
@@ -930,6 +1003,7 @@ export function duplicateSelection() { const n = copySelection(); return n ? pas
 
 // ---------- align / distribute ----------
 export function alignSelection(how) {
+  closeFocus();
   const objs = S.design.objects.filter((o) => S.sel.objects.has(o.id));
   if (objs.length < 2 || (how.startsWith('dist') && objs.length < 3)) return false;
   checkpoint();

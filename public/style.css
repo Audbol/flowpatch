@@ -449,3 +449,19 @@ html[data-theme=dark] .clk.follow { color: var(--muted); }
 .device .mpk.clip { fill: #ff1f10; }
 .wire-info .wi-level { font-variant-numeric: tabular-nums; }
 .toolbar #meter-toggle.active { background: #2c7a4b; border-color: #2c7a4b; }
+
+/* expanded view (two devices side by side) */
+.focus-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,.18); font-size: 13px; white-space: nowrap; max-width: calc(100% - 20px); }
+.focus-bar .ico { color: var(--accent); font-weight: 700; }
+.focus-bar b { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.focus-bar .arrow { color: var(--muted); }
+.focus-bar button { padding: 3px 10px; }
+.toolbar #expand-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.toolbar button:disabled { opacity: .45; cursor: default; }
+
+/* flag colours: tinted with the source device's colour (or the colour set for the flag) */
+.flag.colored .fbody { fill: color-mix(in srgb, var(--fc) 16%, var(--card)); stroke-width: 1.6; }
+.flag.colored:hover .fbody, .flag.colored.hot .fbody { fill: color-mix(in srgb, var(--fc) 32%, var(--card)); }
+.flag.colored.target .fbody { fill: color-mix(in srgb, var(--accent) 22%, var(--card)); }
+.colrow .sw.auto { color: #fff; font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; text-shadow: 0 0 2px rgba(0,0,0,.6); }
+.dialog .colrow input[type=color] { display: inline-block; width: 26px; height: 20px; padding: 0; margin: 0; border: 1px solid var(--line); background: none; }
