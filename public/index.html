@@ -29,9 +29,10 @@
   <div class="seg" id="mode-seg" title="Live: every wire is sent to the network immediately. Offline: edit freely, then Send.">
     <button data-mode="live">● Live</button><button data-mode="offline">Offline design</button>
   </div>
-  <button id="confirm-toggle" class="toggle-btn" title="Confirmation mode">✔ Confirm</button>
+  <button id="confirm-toggle" class="toggle-btn adv" title="Confirmation mode">✔ Confirm</button>
   <button id="meter-toggle" class="toggle-btn" title="Level meters">▮ Meters</button>
   <button id="theme-toggle" title="Theme">◐ Auto</button>
+  <div class="seg" id="ui-seg" title="Basic shows the everyday controls: wiring, live/offline, meters, labels, the routing check. Advanced adds device settings, clock, network renames, locks, flags, snapshots, pages, annotations and export. What Advanced sets still applies in Basic."><button data-ui="basic">Basic</button><button data-ui="advanced">Advanced</button></div>
   <div class="tb-group" id="offline-tools">
     <button data-cmd="send" class="primary" title="Compare design with the network and apply differences">Send to network <span class="badge" id="diff-badge">0</span></button>
     <button data-cmd="retrieve" title="Replace design routing with what is on the network now">Retrieve</button>
@@ -67,12 +68,12 @@
       <h3>Routing check <span id="issue-count"></span></h3>
       <ul id="issue-list" class="dev-list issue-list"></ul>
     </section>
-    <section>
+    <section class="adv">
       <h3>Routing snapshots</h3>
       <ul id="snap-list" class="dev-list snap-list"></ul>
       <button class="wide" data-cmd="save-snapshot" title="Store the current routing so it can be recalled later">Save snapshot…</button>
     </section>
-    <section>
+    <section class="adv">
       <h3>Annotations</h3>
       <ul class="dev-list">
         <li draggable="true" data-annot="text"><span class="ico">T</span>Text label</li>
@@ -107,8 +108,8 @@
 </main>
 
 <footer>
-  <div class="statusbar"><span id="status-sel"></span><span id="status-hint"></span><span class="spacer"></span><span id="status-mode"></span><button class="link" id="log-toggle">Event log ▴</button></div>
-  <div id="log" class="log" hidden></div>
+  <div class="statusbar"><span id="status-sel"></span><span id="status-hint"></span><span class="spacer"></span><span id="status-mode"></span><button class="link adv" id="log-toggle">Event log ▴</button></div>
+  <div id="log" class="log adv" hidden></div>
 </footer>
 
 <div id="menu" class="menu" hidden></div>

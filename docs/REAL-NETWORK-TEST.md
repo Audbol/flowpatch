@@ -1,4 +1,4 @@
-# FlowPatch 0.11.0: real Dante network test
+# FlowPatch 0.12.0: real Dante network test
 
 The Dante control code has so far only been tested against simulated devices and synthetic packets.
 This test checks it against real hardware, step by step, from safest to riskiest.
@@ -8,12 +8,13 @@ Write down how the devices are patched first (a screenshot of Dante Controller i
 
 ## Before you start
 
-1. Install `FlowPatch_0.11.0_x64-setup.exe`.
+1. Install `FlowPatch_0.12.0_x64-setup.exe`.
 2. Connect the PC to the Dante network (primary network port). Dante Controller can stay open alongside it.
 3. Start FlowPatch. If Windows Firewall asks, choose **Allow** for private networks. Without that, discovery and control replies are blocked.
 4. A fresh install starts in **read-only mode** (orange READ-ONLY badge in the toolbar). FlowPatch will only watch the network until you turn that off.
    - If you installed 0.1.0 before, your old settings are kept, so read-only may be off. Turn it on under **⚙ Network** before you start.
 5. Under **⚙ Network**, pick the network adapter that is on the Dante network. Leave Simulator off. Saving restarts the app.
+6. Click **Advanced** in the toolbar (next to the theme button). FlowPatch starts in Basic view, which hides device settings, the clock-leader controls, network renames, locks and the event log that later stages use. The choice is remembered.
 
 ## Stage 1: discovery (read-only, safe)
 

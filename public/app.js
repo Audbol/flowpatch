@@ -10,6 +10,11 @@ let propsDevice = null;
 // ---------- boot ----------
 try { const saved = JSON.parse(localStorage.getItem('flowpatch.design')); if (saved) loadDesign(saved); } catch (_) {}
 S.mode = localStorage.getItem('flowpatch.mode') || 'live';
+// Basic / Advanced view (per computer, not saved in the design): Basic hides the advanced controls only;
+// locks, flags, settings and snapshots made in Advanced still apply.
+let uiMode = localStorage.getItem('flowpatch.ui') === 'advanced' ? 'advanced' : 'basic'; // Basic unless this computer chose Advanced
+const adv = () => uiMode === 'advanced';
+document.body.classList.toggle('basic', !adv());
 window.addEventListener('unhandledrejection', (e) => { if (e.reason instanceof Error) toast(e.reason.message, 'error'); });
 initCanvas($('#canvas'));
 initMatrix($('#matrix'));
@@ -79,6 +84,14 @@ document.addEventListener('click', (e) => {
   command(b.dataset.cmd);
 });
 $('#mode-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+$('#ui-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-ui]'); if (b && b.dataset.ui !== uiMode) setUi(b.dataset.ui); });
+function setUi(m) {
+  uiMode = m === 'basic' ? 'basic' : 'advanced';
+  localStorage.setItem('flowpatch.ui', uiMode);
+  document.body.classList.toggle('basic', !adv());
+  hideMenu(); renderChrome(); renderProps(true);
+  toast(adv() ? 'Advanced view: every control is shown' : 'Basic view: advanced controls are hidden. Locks, flags and settings made in Advanced still apply.');
+}
 $('#view-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
 $('#log-toggle').addEventListener('click', () => { const l = $('#log'); l.hidden = !l.hidden; $('#log-toggle').textContent = l.hidden ? 'Event log ▴' : 'Event log ▾'; renderLog(); });
 $('#dev-search').addEventListener('input', renderDevList);
@@ -159,6 +172,7 @@ function renderChrome() {
   renderClockChip();
   renderFocusBar();
   document.querySelectorAll('#mode-seg button').forEach((b) => b.classList.toggle('active', b.dataset.mode === S.mode));
+  document.querySelectorAll('#ui-seg button').forEach((b) => b.classList.toggle('active', b.dataset.ui === uiMode));
   document.querySelectorAll('#view-seg button').forEach((b) => b.classList.toggle('active', b.dataset.view === S.view));
   $('#zoom-label').textContent = `${Math.round(S.design.view.k * 100)}%`;
   const n = S.mode === 'offline' ? computeDiff().length : 0;
@@ -263,6 +277,7 @@ const settable = (d) => !!d && d.present !== false && d.online && (d.driver === 
 const EXPERIMENTAL = '<p class="warn">Experimental on real hardware: this command follows the open-source netaudio project and has not been verified on your devices yet.</p>';
 const settingText = (setting, v) => (setting === 'sampleRate' ? `${v / 1000} kHz` : setting === 'encoding' ? `${v}-bit PCM` : `${v} ms`);
 function settingsHtml(name, d) {
+  if (!adv()) return `<div class="btnrow"><button data-pcmd="identify" data-dev="${esc(name)}" title="Flash the device's LEDs so you can find it">Identify</button></div>`;
   const why = S.net.readOnly ? 'Read-only mode is on' : isLocked(name) ? 'Unlock the device to change its settings' : '';
   const sel = (setting, list, cur) => {
     const vals = cur != null && !list.includes(cur) ? [...list, cur].sort((a, b) => a - b) : list;
@@ -425,7 +440,7 @@ function deviceProps(name, o) {
       <dt>Model</dt><dd>${esc(d.model || '—')}</dd>
       ${d.manufacturer ? `<dt>Maker</dt><dd>${esc(d.manufacturer)}</dd>` : ''}
       <dt>IP address</dt><dd>${esc(d.ip || '—')}</dd>
-      ${settable(d) ? '' : `<dt>Sample rate</dt><dd>${d.sampleRate ? `${d.sampleRate / 1000} kHz` : '—'}</dd>
+      ${settable(d) && adv() ? '' : `<dt>Sample rate</dt><dd>${d.sampleRate ? `${d.sampleRate / 1000} kHz` : '—'}</dd>
       <dt>Encoding</dt><dd>${d.encoding ? `${d.encoding}-bit PCM` : '—'}</dd>
       <dt>Latency</dt><dd>${d.latencyMs != null ? `${+d.latencyMs.toFixed(3)} ms` : '—'}</dd>`}
       <dt>Channels</dt><dd>${d.rx.length} rx × ${d.tx.length} tx</dd>
@@ -519,15 +534,15 @@ function showContextMenu({ x, y, hit, world }) {
     const n = b.keys.length;
     items.push([isExpanded(hit.bundle) ? `Bundle these ${n} wires` : `Show the ${n} wires separately`, () => toggleBundle(hit.bundle)]);
     items.push(...wireLockItems(b.keys));
-    items.push([`⚑ Show the ${n} wires as flags`, () => showAsFlags(b.keys)]);
+    if (adv()) items.push([`⚑ Show the ${n} wires as flags`, () => showAsFlags(b.keys)]);
     const free = b.keys.filter((k) => !wireLock(...splitKey(k)));
     items.push([`Disconnect ${free.length === n ? `all ${n} wires` : `${free.length} unlocked wires`}`, () => applyRoutes(free.map((k) => { const [d, num] = splitKey(k); return { rxDevice: d, rxChannel: num, txDevice: null, txChannel: null }; })), free.length > 0]);
   } else if (hit.kind === 'wire') {
     S.sel.wire = hit.key; render();
     const [wd, wn] = splitKey(hit.key), locked = !!wireLock(wd, wn);
-    items.push([locked ? '🔓 Unlock wire' : '🔒 Lock wire', () => { setWireLocked([hit.key], !locked); renderProps(); }]);
+    if (adv()) items.push([locked ? '🔓 Unlock wire' : '🔒 Lock wire', () => { setWireLocked([hit.key], !locked); renderProps(); }]);
     items.push([locked ? 'Delete wire (unlock it first)' : 'Delete wire', () => deleteSelection(), !locked]);
-    items.push(null, ['⚑ Show as flag…', () => { const r = effectiveRoutes().get(hit.key); if (r) flagDialog(r.txDevice, r.txChannel, [hit.key]); }]);
+    if (adv()) items.push(null, ['⚑ Show as flag…', () => { const r = effectiveRoutes().get(hit.key); if (r) flagDialog(r.txDevice, r.txChannel, [hit.key]); }]);
     const bid = bundleOfWire(hit.key);
     if (bid) items.push(null, [isExpanded(bid) ? `Bundle the ${bundleInfo(bid).keys.length} wires from ${bundleInfo(bid).tx}` : `Show the ${bundleInfo(bid).keys.length} bundled wires separately`, () => toggleBundle(bid)]);
   } else if (hit.kind === 'obj') {
@@ -539,7 +554,7 @@ function showContextMenu({ x, y, hit, world }) {
     if (o.type === 'device') {
       const devs = [...S.sel.objects].map((id) => S.design.objects.find((q) => q.id === id)).filter((q) => q?.type === 'device').map((q) => q.device);
       const lockAll = !devs.every(isLocked);
-      items.push([`${lockAll ? '🔒 Lock' : '🔓 Unlock'}${devs.length > 1 ? ` ${devs.length} devices` : ' device'}`, () => { setLocked(devs, lockAll); renderProps(); renderChrome(); }]);
+      if (adv()) items.push([`${lockAll ? '🔒 Lock' : '🔓 Unlock'}${devs.length > 1 ? ` ${devs.length} devices` : ' device'}`, () => { setLocked(devs, lockAll); renderProps(); renderChrome(); }]);
       if (!focusInfo() && devs.length === 2) items.push(['⤢ Expanded view of these two', expandSelection]);
       items.push(null);
       if (settable(netDevice(o.device))) items.push(['Identify (flash its LEDs)', () => identifyDevice(o.device)]);
@@ -558,7 +573,7 @@ function showContextMenu({ x, y, hit, world }) {
     if (focusInfo()) items.push(['⇄ Swap sides', swapFocus], ['✕ Close expanded view', closeFocus]);
     else {
       items.push(['Copy', doCopy], ['Duplicate', () => doPaste(duplicateSelection())]);
-      if (S.sel.objects.size > 1) { items.push(null); items.push(...alignItems()); }
+      if (adv() && S.sel.objects.size > 1) { items.push(null); items.push(...alignItems()); }
       items.push(null);
       items.push(['Remove from this page', () => deleteSelection()]);
     }
@@ -569,30 +584,29 @@ function showContextMenu({ x, y, hit, world }) {
     if (hit.side === 'rx') {
       S.sel.wire = hit.key; S.sel.objects.clear(); S.sel.pins = []; render();
       const locked = !!wireLock(...splitKey(hit.key));
-      items.push(['Show as wire', () => showAsWires([hit.key])]);
+      if (adv()) items.push(['Show as wire', () => showAsWires([hit.key])]);
       items.push([`Go to ${sd}`, () => focusDevice(sd)]);
-      items.push([`Edit flag “${name}” (name, colour)…`, () => flagDialog(sd, sc)]);
-      items.push(['Connect to another flag…', () => connectFlagDialog([{ dev: splitKey(hit.key)[0], num: splitKey(hit.key)[1] }])]);
+      if (adv()) items.push([`Edit flag “${name}” (name, colour)…`, () => flagDialog(sd, sc)]);
+      if (adv()) items.push(['Connect to another flag…', () => connectFlagDialog([{ dev: splitKey(hit.key)[0], num: splitKey(hit.key)[1] }])]);
       items.push(null, ...wireLockItems([hit.key]));
       items.push([locked ? 'Disconnect (unlock it first)' : 'Disconnect', () => deleteSelection(), !locked]);
     } else {
       const dests = [...effectiveRoutes()].filter(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk).map(([k]) => k);
-      items.push([`Edit flag “${name}” (name, colour)…`, () => flagDialog(sd, sc)]);
-      items.push([dests.length ? `Remove flag: draw its ${dests.length === 1 ? 'wire' : `${dests.length} wires`} again` : 'Remove flag', () => { checkpoint(); removeFlag(tk); changed(); }]);
+      if (adv()) items.push([`Edit flag “${name}” (name, colour)…`, () => flagDialog(sd, sc)]);
+      if (adv()) items.push([dests.length ? `Remove flag: draw its ${dests.length === 1 ? 'wire' : `${dests.length} wires`} again` : 'Remove flag', () => { checkpoint(); removeFlag(tk); changed(); }]);
       const devs = [...new Set(dests.map((k) => splitKey(k)[0]))].filter((d) => d !== sd);
       if (devs.length) items.push(null, ...devs.slice(0, 10).map((d) => [`Go to ${d}`, () => focusDevice(d)]));
     }
   } else {
     if (focusInfo()) items.push(['⇄ Swap sides', swapFocus], ['✕ Close expanded view', closeFocus], null);
-    items.push(['Add text label', () => addAnnotation('text', world.x, world.y)]);
-    items.push(['Add group box', () => addAnnotation('group', world.x, world.y)]);
+    if (adv()) items.push(['Add text label', () => addAnnotation('text', world.x, world.y)], ['Add group box', () => addAnnotation('group', world.x, world.y)]);
     items.push(['Paste', doPaste]);
     items.push(null);
     items.push(['Select all', selectAll]);
     items.push(['Arrange: outputs left, inputs right', autoArrange]);
     items.push(['Zoom to fit', zoomToFit]);
   }
-  openMenu(items, x, y);
+  if (items.some(Boolean)) openMenu(items, x, y); // Basic view can leave a menu with nothing in it
 }
 /** Menu items to lock / unlock the wires into these receive channels, and to restore broken locks. */
 function wireLockItems(keys, what) {
@@ -603,15 +617,15 @@ function wireLockItems(keys, what) {
   const broken = locked.filter((k) => lockBroken(k, routes) && netDevice(splitKey(k)[0])?.online);
   const n = (a) => (what ? `${a.length} ${what}${a.length === 1 ? '' : 's'}` : a.length === 1 ? 'wire' : `${a.length} wires`);
   const items = [];
-  if (lockable.length) items.push([`🔒 Lock ${n(lockable)}`, () => { setWireLocked(lockable, true); renderProps(); }]);
-  if (locked.length) items.push([`🔓 Unlock ${n(locked)}`, () => { setWireLocked(locked, false); renderProps(); }]);
+  if (lockable.length && adv()) items.push([`🔒 Lock ${n(lockable)}`, () => { setWireLocked(lockable, true); renderProps(); }]);
+  if (locked.length && adv()) items.push([`🔓 Unlock ${n(locked)}`, () => { setWireLocked(locked, false); renderProps(); }]);
   if (broken.length) items.push([`Restore locked ${broken.length === 1 ? 'source' : `sources (${broken.length})`}`, () => applyRoutes(broken.map((k) => { const [d, num] = splitKey(k); const l = S.design.wireLocks[k]; return { rxDevice: d, rxChannel: num, txDevice: l.txDevice, txChannel: l.txChannel }; }))]);
   return items;
 }
 // ---------- signal flags ----------
 /** Flag items for the right-clicked node(s). */
 function flagPinItems(pins, hit, po) {
-  if (po?.type !== 'device') return [];
+  if (po?.type !== 'device' || !adv()) return [];
   const routes = effectiveRoutes(), items = [];
   if (hit.side === 'rx') {
     const inputs = pins.filter((p) => p.side === 'rx').map((p) => ({ dev: S.design.objects.find((q) => q.id === p.obj)?.device, num: p.num })).filter((p) => p.dev);
@@ -725,11 +739,11 @@ function showMoreMenu() {
   const has = S.sel.objects.size > 0;
   openMenu([
     ['Copy  (Ctrl+C)', doCopy, has], ['Paste  (Ctrl+V)', doPaste], ['Duplicate  (Ctrl+D)', () => doPaste(duplicateSelection()), has], null,
-    ...alignItems(), null,
+    ...(adv() ? [...alignItems(), null] : []),
     [S.design.colorWires === false ? 'Colour wires by source device' : 'Plain wire colour (status only)', () => { checkpoint(); S.design.colorWires = S.design.colorWires === false; changed(); }],
     ['Shuffle device colours', () => { checkpoint(); S.design.colors = {}; changed(); }],
     [bundlesOn() ? 'Draw every wire separately' : 'Bundle wires between the same devices', () => { checkpoint(); S.design.bundleWires = !bundlesOn(); changed(); }], null,
-    ['New page', addPage], ['Export page as SVG…', exportSVG], ['Print page…  (Ctrl+P)', printPage],
+    ...(adv() ? [['New page', addPage], ['Export page as SVG…', exportSVG], ['Print page…  (Ctrl+P)', printPage]] : []),
   ], r.left, r.bottom + 4);
 }
 function doCopy() { const n = copySelection(); if (n) toast(`Copied ${n} object${n === 1 ? '' : 's'}`); }
@@ -764,14 +778,16 @@ window.addEventListener('afterprint', () => { $('#print-host').innerHTML = ''; }
 // ---------- page tabs ----------
 function renderPageTabs() {
   const host = $('#page-tabs'); if (!host) return;
+  host.hidden = !adv() && S.design.pages.length < 2;
   host.innerHTML = S.design.pages.map((p, i) => `<button class="ptab${i === S.design.page ? ' active' : ''}" data-page="${i}" title="Double-click to rename, right-click for more">${esc(p.name)}<span class="pcount">${p.objects.filter((o) => o.type === 'device').length}</span></button>`).join('')
-    + `<button class="ptab add" data-cmd="add-page" title="Add page">+</button>`;
+    + (adv() ? `<button class="ptab add" data-cmd="add-page" title="Add page">+</button>` : '');
 }
 $('#page-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-page]'); if (b) switchPage(Number(b.dataset.page)); });
-$('#page-tabs').addEventListener('dblclick', (e) => { const b = e.target.closest('[data-page]'); if (b) renamePage(Number(b.dataset.page)); });
+$('#page-tabs').addEventListener('dblclick', (e) => { const b = e.target.closest('[data-page]'); if (b && adv()) renamePage(Number(b.dataset.page)); });
 $('#page-tabs').addEventListener('contextmenu', (e) => {
   const b = e.target.closest('[data-page]'); if (!b) return;
   e.preventDefault();
+  if (!adv()) return;
   const i = Number(b.dataset.page), n = S.design.pages.length;
   openMenu([
     ['Rename page…', () => renamePage(i)],
@@ -1331,7 +1347,7 @@ window.addEventListener('keydown', (e) => {
   else if (mod && e.key.toLowerCase() === 'c' && S.view === 'canvas') { if (S.sel.objects.size) { e.preventDefault(); doCopy(); } }
   else if (mod && e.key.toLowerCase() === 'v' && S.view === 'canvas') { e.preventDefault(); doPaste(); }
   else if (mod && e.key.toLowerCase() === 'd' && S.view === 'canvas') { e.preventDefault(); if (S.sel.objects.size) doPaste(duplicateSelection()); }
-  else if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); printPage(); }
+  else if (mod && e.key.toLowerCase() === 'p' && adv()) { e.preventDefault(); printPage(); }
   else if (mod && e.key === 'PageDown') { e.preventDefault(); switchPage(S.design.page + 1); }
   else if (mod && e.key === 'PageUp') { e.preventDefault(); switchPage(S.design.page - 1); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && S.view === 'canvas') { e.preventDefault(); deleteSelection(); }
@@ -1342,7 +1358,7 @@ window.addEventListener('keydown', (e) => {
     S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = []; render(); renderProps();
   }
   else if (e.key === 'f' && !mod) zoomToFit();
-  else if (e.key === 'l' && !mod && S.view === 'canvas') toggleSelectedWireLocks();
+  else if (e.key === 'l' && !mod && S.view === 'canvas' && adv()) toggleSelectedWireLocks();
 });
 window.addEventListener('resize', () => emit('view'));
 

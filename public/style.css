@@ -465,3 +465,9 @@ html[data-theme=dark] .clk.follow { color: var(--muted); }
 .flag.colored.target .fbody { fill: color-mix(in srgb, var(--accent) 22%, var(--card)); }
 .colrow .sw.auto { color: #fff; font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; text-shadow: 0 0 2px rgba(0,0,0,.6); }
 .dialog .colrow input[type=color] { display: inline-block; width: 26px; height: 20px; padding: 0; margin: 0; border: 1px solid var(--line); background: none; }
+
+/* Basic view: the advanced controls are hidden (what they set still applies) */
+body.basic .adv, body.basic [data-clk], body.basic .pen,
+body.basic [data-pcmd="lock"], body.basic [data-pcmd="wlock"], body.basic [data-pcmd="wflag"],
+body.basic [data-pcmd="ren-dev"], body.basic [data-pcmd="reboot"] { display: none !important; }
+.page-tabs[hidden] { display: none; }
