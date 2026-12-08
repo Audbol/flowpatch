@@ -420,6 +420,7 @@ impl Driver for DanteDriver {
     fn devices(&self) -> Vec<Device> {
         let stats = self.inner.stats.lock().unwrap();
         let mut v: Vec<Device> = self.inner.devs.lock().unwrap().values().map(|d| Device {
+            signal: None,
             name: d.name.clone(),
             driver: "dante",
             ip: d.ip.to_string(),

@@ -21,7 +21,7 @@ export function newPage(name) { return { id: Math.random().toString(36).slice(2,
 
 /** Design format v2: several canvas pages share one routing table. */
 export function newDesign() {
-  return withPageAccessors({ format: 'patchbay-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, chLabels: {}, colors: {} });
+  return withPageAccessors({ format: 'flowpatch-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, wireLocks: {}, chLabels: {}, colors: {} });
 }
 
 /** design.objects / design.view always mean "the current page" (not saved: non-enumerable). */
@@ -34,7 +34,7 @@ function withPageAccessors(d) {
 
 // ---------- device locks ----------
 // A locked device's inputs cannot be re-routed or disconnected, it cannot be renamed, and its blocks stay put.
-// Locks belong to the design (saved with it), not to the device: Dante's own PIN lock is not available to Patchbay.
+// Locks belong to the design (saved with it), not to the device: Dante's own PIN lock is not available to FlowPatch.
 export const isLocked = (name) => !!S.design.locks?.[name];
 export function setLocked(names, on) {
   S.design.locks ||= {};
@@ -43,11 +43,47 @@ export function setLocked(names, on) {
 }
 /** Objects on the current page that may not move or be removed. */
 export const objLocked = (o) => o?.type === 'device' && isLocked(o.device);
-/** Drops changes to locked receivers, with a toast naming them. */
+/** Drops changes to locked receivers and changes that would break a locked wire, with a toast naming them. */
 export function withoutLocked(changes) {
   const blocked = new Set(changes.filter((c) => isLocked(c.rxDevice)).map((c) => c.rxDevice));
   if (blocked.size) toast(`🔒 Locked, not changed: ${[...blocked].join(', ')}. Unlock the device to change its inputs.`, 'error');
-  return blocked.size ? changes.filter((c) => !blocked.has(c.rxDevice)) : changes;
+  const wires = changes.filter((c) => !blocked.has(c.rxDevice) && lockBreakBy(c));
+  if (wires.length) {
+    const l = lockBreakBy(wires[0]);
+    toast(wires.length === 1
+      ? `🔒 Locked wire not changed: ${l.txDevice} · ${l.txChannel} → ${wires[0].rxDevice} · input ${wires[0].rxChannel}. Unlock the wire first.`
+      : `🔒 ${wires.length} locked wires not changed. Unlock them first.`, 'error');
+  }
+  return blocked.size || wires.length ? changes.filter((c) => !blocked.has(c.rxDevice) && !lockBreakBy(c)) : changes;
+}
+
+// ---------- wire locks ----------
+// A locked wire (one subscription: source → receive channel) can't be deleted, and its input can't be given
+// another source, until the wire is unlocked. Saved with the design, like device locks. The lock remembers its
+// source: if the input is changed outside the app (or its device goes away), the lock shows as broken and
+// still protects the input; re-applying the locked source is always allowed.
+export const wireLock = (dev, num) => S.design.wireLocks?.[rkey(dev, num)] || null;
+/** The lock a routing change would break, or null. */
+export function lockBreakBy(c) {
+  const l = wireLock(c.rxDevice, c.rxChannel);
+  return l && (l.txDevice !== (c.txDevice || null) || l.txChannel !== (c.txChannel || null)) ? l : null;
+}
+/** Lock (to its current source) or unlock the wires into the given receive channels (rkeys). Returns how many changed. */
+export function setWireLocked(keys, on) {
+  const L = (S.design.wireLocks ||= {});
+  const routes = effectiveRoutes(); let n = 0;
+  for (const k of keys) {
+    if (on) { const r = routes.get(k); if (r && !L[k]) { L[k] = { txDevice: r.txDevice, txChannel: r.txChannel }; n++; } }
+    else if (L[k]) { delete L[k]; n++; }
+  }
+  if (n) changed();
+  return n;
+}
+/** A locked wire whose input now has another source, or none. routes: effectiveRoutes(). */
+export function lockBroken(k, routes = effectiveRoutes()) {
+  const l = S.design.wireLocks?.[k]; if (!l) return false;
+  const r = routes.get(k);
+  return !r || r.txDevice !== l.txDevice || r.txChannel !== l.txChannel;
 }
 
 // ---------- device colours ----------
@@ -178,8 +214,9 @@ export function effectiveRoutes() {
   return out;
 }
 
-/** Diff design vs network, scoped to receivers of devices placed in the design and present on the network. */
-export function computeDiff() {
+/** Diff design vs network, scoped to receivers of devices placed in the design and present on the network.
+ *  Changes that would break a locked wire are left out (and pushed into lockedOut, if given). */
+export function computeDiff(lockedOut = []) {
   const changes = [];
   for (const name of placedDeviceNames()) {
     const d = netDevice(name);
@@ -188,7 +225,9 @@ export function computeDiff() {
       const want = S.design.routes[rkey(name, c.num)] || null;
       const have = c.txDevice ? { txDevice: c.txDevice, txChannel: c.txChannel } : null;
       const differs = (want?.txDevice || null) !== (have?.txDevice || null) || (want?.txChannel || null) !== (have?.txChannel || null);
-      if (differs && !isLocked(name)) changes.push({ rxDevice: name, rxChannel: c.num, rxName: c.name, txDevice: want?.txDevice || null, txChannel: want?.txChannel || null, from: have });
+      if (!differs || isLocked(name)) continue;
+      const ch = { rxDevice: name, rxChannel: c.num, rxName: c.name, txDevice: want?.txDevice || null, txChannel: want?.txChannel || null, from: have };
+      if (lockBreakBy(ch)) lockedOut.push(ch); else changes.push(ch);
     }
   }
   return changes;
@@ -225,14 +264,15 @@ function routeDiff(prev, next) {
 /** In confirmation mode, an undo/redo that would change live routing asks first. */
 async function confirmRestore(s) {
   if (!needsConfirm()) return true;
-  const changes = routeDiff(S.design.routes, JSON.parse(s).routes).filter((c) => netDevice(c.rxDevice)?.online && !isLocked(c.rxDevice));
+  const changes = routeDiff(S.design.routes, JSON.parse(s).routes).filter((c) => netDevice(c.rxDevice)?.online && !isLocked(c.rxDevice) && !lockBreakBy(c));
   return !changes.length || (await confirmHook(changes, 'undo'));
 }
 function restore(s) {
   const prev = S.design.routes;
   const v = JSON.parse(s);
   for (const k of new Set([...Object.keys(prev), ...Object.keys(v.routes)])) {
-    if (!isLocked(splitKey(k)[0])) continue;
+    const [dev, num] = splitKey(k);
+    if (!isLocked(dev) && !lockBreakBy({ rxDevice: dev, rxChannel: num, txDevice: v.routes[k]?.txDevice, txChannel: v.routes[k]?.txChannel })) continue;
     if (prev[k]) v.routes[k] = prev[k]; else delete v.routes[k];
   }
   S.design.pages = v.pages; S.design.page = Math.min(v.page, v.pages.length - 1); S.design.routes = v.routes; S.design.snapshots = v.snapshots || [];
@@ -247,7 +287,7 @@ function restore(s) {
 
 // ---------- routing ----------
 /** changes: [{rxDevice, rxChannel, txDevice|null, txChannel|null}] */
-export const READ_ONLY_MSG = 'Read-only mode is on: Patchbay will not change the network.';
+export const READ_ONLY_MSG = 'Read-only mode is on: FlowPatch will not change the network.';
 
 // Confirmation mode: the app shell registers a dialog that resolves true (go ahead) or false.
 let confirmHook = null;
@@ -303,6 +343,12 @@ export function renameDeviceInDesign(oldName, newName) {
   d.routes = routes;
   for (const k of ['chLabels', 'colors']) if (d[k]?.[oldName] !== undefined) { d[k][newName] = d[k][oldName]; delete d[k][oldName]; }
   if (d.locks?.[oldName]) { d.locks[newName] = true; delete d.locks[oldName]; }
+  const wl = {};
+  for (const [k, l] of Object.entries(d.wireLocks || {})) {
+    const [dev, num] = splitKey(k);
+    wl[rkey(dev === oldName ? newName : dev, num)] = l.txDevice === oldName ? { ...l, txDevice: newName } : l;
+  }
+  d.wireLocks = wl;
   if (d.cache[oldName]) { d.cache[newName] = d.cache[oldName]; delete d.cache[oldName]; }
   for (const snap of d.snapshots || []) {
     const sr = {};
@@ -318,6 +364,7 @@ export function renameDeviceInDesign(oldName, newName) {
 /** After a transmit channel is renamed, point design routes at the new name. */
 export function renameTxChannelInDesign(device, oldName, newName) {
   for (const r of Object.values(S.design.routes)) if (r.txDevice === device && r.txChannel === oldName) r.txChannel = newName;
+  for (const l of Object.values(S.design.wireLocks || {})) if (l.txDevice === device && l.txChannel === oldName) l.txChannel = newName;
 }
 
 // ---------- persistence ----------
@@ -325,12 +372,13 @@ let saveTimer;
 export function changed() {
   emit('render');
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => localStorage.setItem('patchbay.design', JSON.stringify(S.design)), 300);
+  saveTimer = setTimeout(() => localStorage.setItem('flowpatch.design', JSON.stringify(S.design)), 300);
 }
 
 export function loadDesign(obj) {
-  if (!obj || obj.format !== 'patchbay-design') throw new Error('Not a Patchbay design file');
-  const o = { ...obj };
+  // 'patchbay-design': files saved before the app was renamed FlowPatch
+  if (!obj || (obj.format !== 'flowpatch-design' && obj.format !== 'patchbay-design')) throw new Error('Not a FlowPatch design file');
+  const o = { ...obj, format: 'flowpatch-design' };
   if (!o.pages) { // v1 files: one canvas
     o.pages = [{ ...newPage('Page 1'), objects: o.objects || [], view: o.view || { x: 60, y: 40, k: 1 } }];
     o.page = 0;
@@ -342,6 +390,7 @@ export function loadDesign(obj) {
   o.page = Math.min(Math.max(0, o.page || 0), o.pages.length - 1);
   o.snapshots ||= [];
   o.locks ||= {};
+  o.wireLocks ||= {};
   o.chLabels ||= {};
   o.colors ||= {};
   S.design = withPageAccessors(o);

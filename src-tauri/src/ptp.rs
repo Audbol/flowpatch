@@ -2,7 +2,7 @@
 //!
 //! Dante elects its leader clock with PTPv1 on multicast 224.0.1.129 (ports 319/320);
 //! AES67-enabled devices also run PTPv2 on the same group. The leader multicasts Sync
-//! (v1) or Announce/Sync (v2); followers multicast Delay_Req. Patchbay only listens: it
+//! (v1) or Announce/Sync (v2); followers multicast Delay_Req. FlowPatch only listens: it
 //! never sends PTP, so it cannot disturb clocking.
 //!
 //! PTPv1 Sync layout (124 bytes) verified against a real Dante device.
@@ -193,7 +193,8 @@ pub fn start(ifaces: &[(String, Ipv4Addr)], tracker: Arc<Tracker>, stop: Arc<Ato
     if ok == 0 {
         let mut msg = errs.join("; ");
         if cfg!(target_os = "linux") && msg.contains("ermission") {
-            msg.push_str(". On Linux, ports below 1024 need permission: run `sudo setcap cap_net_bind_service=+ep \"$(command -v patchbay)\"` once, then restart Patchbay");
+            let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "/usr/bin/flowpatch".into());
+            msg.push_str(&format!(". On Linux, ports below 1024 need permission: run `sudo setcap cap_net_bind_service=+ep \"{exe}\"` once, then restart FlowPatch"));
         }
         if cfg!(target_os = "android") { msg.push_str(". Android apps cannot open ports below 1024, so clock roles are not available on Android"); }
         Err(msg)

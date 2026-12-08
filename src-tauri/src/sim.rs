@@ -1,7 +1,7 @@
 //! Virtual Dante devices so the controller can be used and demoed without hardware.
 
 use crate::driver::{Driver, Log, Lookup, Notify};
-use crate::model::{ClockInfo, ClockLeader, Device, RxCh, TxCh};
+use crate::model::{ChSignal, ClockInfo, ClockLeader, Device, RxCh, SimSignal, TxCh};
 use crate::protocol::status_info;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -51,6 +51,7 @@ impl SimDriver {
             preferred_leader: Some(*name == "FOH-CONSOLE"),
             tx: (1..=*ntx).map(|k| TxCh { num: k, name: format!("{tp} {k}") }).collect(),
             rx: (1..=*nrx).map(|k| rx(k, format!("{rp} {k}"))).collect(),
+            signal: Some(SimSignal { kind: "auto".into(), level: -18.0, ch: Default::default() }),
         }).collect();
         let mut seed = |rxd: &str, n: u16, txd: &str, txc: String| {
             let d = devs.iter_mut().find(|d| d.name == rxd).unwrap();
@@ -185,18 +186,18 @@ impl Driver for SimDriver {
         if changed { (self.inner.notify)(); }
     }
 
-    /// Simulated meters: each source channel has its own slowly moving level; inputs show their source's level.
+    /// Simulated meters: each output plays its test signal (see set_signal); inputs show their source's level.
     fn meters(&self) -> std::collections::HashMap<String, crate::dante_meters::Levels> {
         let t = crate::model::now_ms() as f64 / 1000.0;
         let devs = self.inner.devs.lock().unwrap();
         let tx_level = |d: &Device, num: u16| -> Option<f32> {
             if !d.online { return None; }
             let seed = format!("{}{}", d.name, num).bytes().fold(7u64, |a, c| (a * 31 + c as u64) % 1_000_003) % 1000;
-            if seed % 5 == 0 { return None; }
-            let s = seed as f64;
-            let hit = 14.0 * (t * (1.7 + (seed % 4) as f64 * 0.4) + s * 0.3).sin().max(0.0).powi(16);
-            let v = -30.0 + 14.0 * (t * (0.6 + (seed % 7) as f64 / 5.0) + s).sin() + 6.0 * (t * 5.3 + s * 1.7).sin() + hit;
-            Some(((v.clamp(-72.0, 0.0) * 2.0).round() / 2.0) as f32)
+            let (kind, level) = match &d.signal {
+                Some(s) => s.ch.get(&num).map(|c| (c.kind.as_str(), c.level)).unwrap_or((s.kind.as_str(), s.level)),
+                None => ("auto", -18.0),
+            };
+            signal_level(kind, level as f64, t, seed)
         };
         devs.iter().filter(|d| d.online).map(|d| {
             let mut l = crate::dante_meters::Levels::default();
@@ -222,6 +223,24 @@ impl Driver for SimDriver {
         Ok(true)
     }
 
+    fn set_signal(&self, name: &str, channels: Option<Vec<u16>>, kind: &str, level: f32) -> Result<(), String> {
+        if !SIGNALS.contains(&kind) && !(channels.is_some() && kind == "device") { return Err(format!("unknown signal type {kind}")); }
+        let level = if level.is_finite() { level.clamp(-60.0, 0.0) } else { -18.0 };
+        {
+            let mut devs = self.inner.devs.lock().unwrap();
+            let d = devs.iter_mut().find(|d| d.name == name).ok_or("unknown device")?;
+            let s = d.signal.get_or_insert_with(|| SimSignal { kind: "auto".into(), level: -18.0, ch: Default::default() });
+            match channels {
+                None => { s.kind = kind.into(); s.level = level; s.ch.clear(); }
+                Some(chs) => for n in chs {
+                    if kind == "device" { s.ch.remove(&n); } else { s.ch.insert(n, ChSignal { kind: kind.into(), level }); }
+                },
+            }
+        }
+        (self.inner.notify)();
+        Ok(())
+    }
+
     fn set_online(&self, name: &str, online: bool) -> Result<(), String> {
         {
             let mut devs = self.inner.devs.lock().unwrap();
@@ -235,6 +254,37 @@ impl Driver for SimDriver {
         thread::spawn(move || { thread::sleep(Duration::from_millis(300)); me.reresolve(); });
         Ok(())
     }
+}
+
+/// Test signals for simulated outputs. level = dBFS: the tone's level, the noise's average, the programme's
+/// typical level (peaks go higher) or the speech's loudest syllables. "auto" = varied demo programme, some silent.
+const SIGNALS: [&str; 6] = ["auto", "off", "tone", "noise", "music", "speech"];
+
+fn rnd(n: f64) -> f64 { let x = (n * 12.9898).sin() * 43758.5453; x - x.floor() }
+
+fn signal_level(kind: &str, level: f64, t: f64, seed: u64) -> Option<f32> {
+    let s = seed as f64;
+    let v = match kind {
+        "off" => return None,
+        "tone" => level,
+        "noise" => level + (rnd((t * 20.0).floor() + s * 7.1) - 0.5) * 2.0,
+        "music" => {
+            let hit = 10.0 * (t * (1.9 + (seed % 4) as f64 * 0.3) + s * 0.3).sin().max(0.0).powi(16);
+            level - 3.0 + 6.0 * (t * (0.5 + (seed % 7) as f64 / 10.0) + s).sin() + 3.0 * (t * 4.7 + s * 1.3).sin() + hit
+        }
+        "speech" => {
+            if (t * 1.7 + s).sin() < -0.75 { return None; } // short pause between phrases
+            let e = (t * std::f64::consts::PI * 3.6 + s).sin().abs().powf(1.5) * (0.7 + 0.3 * (t * 1.3 + s).sin());
+            level + 20.0 * e.max(0.05).log10()
+        }
+        _ => {
+            // "auto": a slow swell, a faster wobble and short hits now and then; some channels silent
+            if seed % 5 == 0 { return None; }
+            let hit = 14.0 * (t * (1.7 + (seed % 4) as f64 * 0.4) + s * 0.3).sin().max(0.0).powi(16);
+            -30.0 + 14.0 * (t * (0.6 + (seed % 7) as f64 / 5.0) + s).sin() + 6.0 * (t * 5.3 + s * 1.7).sin() + hit
+        }
+    };
+    Some(((v.clamp(-72.0, 0.0) * 2.0).round() / 2.0) as f32)
 }
 
 /// Simulated clock election: FOH-CONSOLE is the preferred leader; if it is offline the

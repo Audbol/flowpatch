@@ -141,4 +141,24 @@ t('meter levels are kept between level packets while the device heartbeats', () 
   } finally { Date.now = realNow; ml.close(); }
 });
 
+t('simulated signal: outputs play it and wired inputs follow', () => {
+  const { SimDriver } = require('../lib/sim-driver');
+  const sim = new SimDriver();
+  sim.setSignal('STAGEBOX-A', null, 'tone', -12);
+  let m = sim.meters();
+  assert.strictEqual(m['STAGEBOX-A'].tx[5], -12);
+  assert.strictEqual(m['FOH-CONSOLE'].rx[5], -12, 'FOH input 5 is fed by Mic 5');
+  assert.strictEqual(m['FOH-CONSOLE'].rx[20], null, 'unwired input is silent');
+  sim.setSignal('STAGEBOX-A', [5], 'off', 0);
+  sim.setSignal('STAGEBOX-A', [6], 'tone', 0);
+  m = sim.meters();
+  assert.strictEqual(m['FOH-CONSOLE'].rx[5], null);
+  assert.strictEqual(m['FOH-CONSOLE'].rx[6], 0, 'a 0 dBFS tone clips');
+  sim.setSignal('STAGEBOX-A', [5, 6], 'device', 0);
+  assert.deepStrictEqual(sim.devices().find((d) => d.name === 'STAGEBOX-A').signal, { type: 'tone', level: -12, ch: {} });
+  sim.setSignal('STAGEBOX-A', null, 'tone', -99);
+  assert.strictEqual(sim.meters()['STAGEBOX-A'].tx[1], -60, 'level is limited to -60..0 dBFS');
+  assert.throws(() => sim.setSignal('STAGEBOX-A', null, 'device', 0));
+});
+
 console.log(`\n${n} tests passed`);

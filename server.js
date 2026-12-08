@@ -1,5 +1,5 @@
 'use strict';
-// Patchbay - object & wire Dante routing controller.
+// FlowPatch - object & wire Dante routing controller.
 // Usage: node server.js [--sim] [--no-dante] [--iface=<ip|name>] [--port=8740]
 
 const http = require('http');
@@ -18,7 +18,7 @@ const HOST = opt('host', '127.0.0.1');
 const PUBLIC = path.join(__dirname, 'public');
 const READ_ONLY = flag('read-only');
 const { checkDeviceName, checkChannelName } = require('./lib/dante-protocol');
-const writable = () => { if (READ_ONLY) throw new Error('Read-only mode is on: Patchbay will not change the network.'); };
+const writable = () => { if (READ_ONLY) throw new Error('Read-only mode is on: FlowPatch will not change the network.'); };
 
 // ---------- event log ----------
 const logBuf = [];
@@ -113,6 +113,10 @@ const routes = {
     const s = drivers.find((d) => d.id === 'sim'); if (!s) throw new Error('Simulator not enabled');
     s.setOnline(b.name, !!b.online); return { ok: true };
   },
+  'POST /api/sim/signal': async (b) => {
+    const s = drivers.find((d) => d.id === 'sim'); if (!s) throw new Error('Simulator not enabled');
+    s.setSignal(b.name, Array.isArray(b.channels) ? b.channels.map(Number) : null, b.type, b.level); return { ok: true };
+  },
 };
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -163,6 +167,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  log('info', `Patchbay running at http://${HOST}:${PORT}  (drivers: ${drivers.map((d) => d.id).join(', ')})`);
+  log('info', `FlowPatch running at http://${HOST}:${PORT}  (drivers: ${drivers.map((d) => d.id).join(', ')})`);
 });
 process.on('SIGINT', () => { drivers.forEach((d) => d.stop()); process.exit(0); });

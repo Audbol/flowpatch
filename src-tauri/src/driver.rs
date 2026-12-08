@@ -54,4 +54,8 @@ pub trait Driver: Send + Sync {
     fn set_online(&self, _name: &str, _online: bool) -> Result<(), String> {
         Err("Only simulated devices can be taken offline".into())
     }
+    /// Simulated devices: test signal on all outputs (channels None) or some.
+    fn set_signal(&self, _name: &str, _channels: Option<Vec<u16>>, _kind: &str, _level: f32) -> Result<(), String> {
+        Err("Only simulated devices have a test signal".into())
+    }
 }

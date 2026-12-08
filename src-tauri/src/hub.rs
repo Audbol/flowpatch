@@ -31,7 +31,7 @@ impl Default for Settings {
     fn default() -> Self { Self { dante: true, simulator: false, iface: None, read_only: true } }
 }
 
-const READ_ONLY: &str = "Read-only mode is on: Patchbay will not change the network. Turn it off in Network settings.";
+const READ_ONLY: &str = "Read-only mode is on: FlowPatch will not change the network. Turn it off in Network settings.";
 
 pub struct Hub {
     drivers: Vec<Arc<dyn Driver>>,
@@ -177,5 +177,9 @@ impl Hub {
 
     pub fn set_online(&self, name: &str, online: bool) -> Result<(), String> {
         self.drivers.iter().find(|d| d.id() == "sim").ok_or("Simulator not enabled")?.set_online(name, online)
+    }
+
+    pub fn set_signal(&self, name: &str, channels: Option<Vec<u16>>, kind: &str, level: f32) -> Result<(), String> {
+        self.drivers.iter().find(|d| d.id() == "sim").ok_or("Simulator not enabled")?.set_signal(name, channels, kind, level)
     }
 }

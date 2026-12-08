@@ -1,4 +1,4 @@
-// When running inside the Patchbay desktop app (Tauri), route the UI's /api/* calls and
+// When running inside the FlowPatch desktop app (Tauri), route the UI's /api/* calls and
 // event stream to the Rust backend. In a normal browser this file does nothing.
 (() => {
   const T = window.__TAURI__;
@@ -18,6 +18,7 @@
     'POST /api/rename-channel': (b) => invoke('rename_channel', { device: b.device, side: b.side, num: Number(b.num), name: b.name }).then(() => ({ ok: true })),
     'POST /api/clock-preferred': (b) => invoke('clock_preferred', { name: b.name, on: !!b.on }),
     'POST /api/sim/online': (b) => invoke('sim_online', { name: b.name, online: !!b.online }).then(() => ({ ok: true })),
+    'POST /api/sim/signal': (b) => invoke('sim_signal', { name: b.name, channels: Array.isArray(b.channels) ? b.channels.map(Number) : null, kind: b.type, level: Number(b.level) }).then(() => ({ ok: true })),
   };
   const realFetch = window.fetch.bind(window);
   window.fetch = async (url, opt = {}) => {
@@ -48,7 +49,7 @@
   };
 
   // Native file dialogs + settings, used by app.js when present.
-  window.PatchbayNative = {
+  window.FlowPatchNative = {
     save: (json, name) => invoke('save_design', { json, name }),
     open: () => invoke('open_design'),
     getSettings: () => invoke('get_settings'),
@@ -58,7 +59,7 @@
     mobile: /Android|iPhone|iPad/i.test(navigator.userAgent),
   };
   // Level meters: the Rust side emits "meters" about 25 times a second while subscribed.
-  window.PatchbayMeters = {
+  window.FlowPatchMeters = {
     subscribe(cb) {
       let un = null, gone = false;
       listen('meters', (e) => cb(e.payload)).then((u) => { if (gone) u(); else un = u; });
@@ -66,5 +67,5 @@
       return () => { gone = true; un && un(); invoke('meter_stream', { on: false }); };
     },
   };
-  if (window.PatchbayNative.mobile) document.documentElement.classList.add('mobile');
+  if (window.FlowPatchNative.mobile) document.documentElement.classList.add('mobile');
 })();

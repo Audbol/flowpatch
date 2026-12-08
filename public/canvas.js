@@ -1,5 +1,5 @@
 // Tesira-style design canvas: device objects with RX (input) / TX (output) nodes, wires = Dante subscriptions.
-import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires } from './state.js';
+import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken } from './state.js';
 import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage } from './state.js';
 
 const W = 240, HEAD = 36, ROW = 17, PAD = 6, GRID = 10;
@@ -105,6 +105,9 @@ function wirePath(a, b, stagger) {
   return `M${a.x} ${a.y}H${out}V${ym}H${inn}V${b.y}H${b.x}`;
 }
 
+/** Padlock badge (locked wires; broken = the locked source is no longer what feeds the input). */
+const padlock = (x, y, broken, title) => `<g class="padlock${broken ? ' broken' : ''}" transform="translate(${x} ${y})">${title ? `<title>${esc(title)}</title>` : ''}<rect class="pl-bg" x="-6.5" y="-6.5" width="13" height="13" rx="3"/><path class="pl-sh" d="M-2.2 -0.6V-2.4a2.2 2.2 0 0 1 4.4 0V-0.6"/><rect class="pl-body" x="-3.4" y="-0.8" width="6.8" height="5" rx="1"/></g>`;
+
 // ---------- render ----------
 export function render() {
   if (!svg) return;
@@ -130,6 +133,7 @@ export function render() {
   // wires; routes that are not drawn as lines become labels at one or both ends
   const connectedRx = new Set(), connectedTx = new Set();
   const rxTags = new Map();  // "dev|num" -> {text, state, target}
+  const badged = new Set();  // locked wires drawn as lines carry their padlock on the wire itself
   const txTags = new Map();  // "dev|num" -> [{text, target}]
   let w = '', i = 0;
   for (const [k, r] of routes) {
@@ -148,14 +152,16 @@ export function render() {
         // with a device selected, its outgoing and incoming wires stand out in two colours
         const dir = selDevs.size ? (selDevs.has(r.txDevice) && selDevs.has(rxDev) ? ' sel-both' : selDevs.has(r.txDevice) ? ' sel-out' : selDevs.has(rxDev) ? ' sel-in' : ' sel-other') : '';
         const wc = colorWires() ? deviceColor(r.txDevice) : null; // wires inherit the source device's colour
-        w += `<g class="wire st-${r.state}${sel}${dir}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${wireArrows(a, b, stagger)}"/></g>`;
+        const wl = S.design.wireLocks?.[k], locked = wl && !lockBroken(k, routes);
+        if (locked) badged.add(k);
+        w += `<g class="wire st-${r.state}${sel}${dir}${wc ? ' colored' : ''}${locked ? ' wlocked' : ''}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${wireArrows(a, b, stagger)}"/>${locked ? padlock(b.x - 22, b.y) : ''}</g>`;
         continue;
       }
     }
     // label at the receiving end
     if (ro) {
       const where = !to ? pageName(r.txDevice) : null;
-      rxTags.set(`${rxDev}|${rxNum}`, { text: `${r.txDevice} · ${r.txChannel}${where ? ` (${where})` : ''}`, state: r.state, target: r.txDevice, color: colorWires() && r.state === 'ok' ? deviceColor(r.txDevice) : null });
+      rxTags.set(`${rxDev}|${rxNum}`, { text: `${S.design.wireLocks?.[k] && !lockBroken(k, routes) ? '🔒 ' : ''}${r.txDevice} · ${r.txChannel}${where ? ` (${where})` : ''}`, state: r.state, target: r.txDevice, color: colorWires() && r.state === 'ok' ? deviceColor(r.txDevice) : null });
     }
     // label at the sending end, when the receiver is in the design (this page as labels, or another page)
     if (to && txc && (ro || pageName(rxDev))) {
@@ -205,6 +211,12 @@ export function render() {
       if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|rx|${c.num}" x="${o.x + 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/><rect class="mpk" x="${o.x + 2}" y="${y + ROW / 2 - 4}" width="2" height="3" visibility="hidden"/>`;
       const rl = chLabel(d.name, 'rx', c.num);
       s += `<text class="ch rx${rl ? ' lbl' : ''}" x="${o.x + 12}" y="${y + 4}"><tspan class="num">${c.num}</tspan> ${esc(trunc(rl || c.name, 12))}</text>`;
+      // a locked input whose wire isn't drawn with its padlock (labels, another page, or the lock is broken)
+      const lk = S.design.wireLocks?.[rkey(d.name, c.num)];
+      if (lk && !badged.has(rkey(d.name, c.num))) {
+        const broken = lockBroken(rkey(d.name, c.num), routes);
+        s += padlock(o.x + W / 2 - 10, y, broken, broken ? `Locked to ${lk.txDevice} · ${lk.txChannel}, but that is not what feeds this input now. Right-click the input to restore or unlock.` : `Wire locked: ${lk.txDevice} · ${lk.txChannel}`);
+      }
       if (tag) s += `<text class="tag st-${tag.state}"${tag.color ? ` style="fill:${tag.color}"` : ''} data-kind="tag" data-dev="${esc(tag.target)}" x="${o.x - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tag.text, 34))} ▸</text>`;
       s += `<g class="pin rx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="rx" data-num="${c.num}"><rect class="phit" x="${o.x - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x - 4}" y="${y - 4}" width="8" height="8"/></g>`;
     });
@@ -586,6 +598,18 @@ export function disconnectPins(pins) {
   applyRoutes(changes);
 }
 
+/** Receive-channel keys of the wires on these nodes: an input's own wire (or lock), every wire from an output. */
+export function wireKeysOfPins(pins) {
+  const keys = new Set(), routes = effectiveRoutes();
+  for (const p of pins) {
+    const dev = deviceInfo(objById(p.obj).device);
+    if (p.side === 'rx') { const k = rkey(dev.name, p.num); if (routes.has(k) || S.design.wireLocks?.[k]) keys.add(k); continue; }
+    const name = dev.tx.find((c) => c.num === p.num)?.name;
+    for (const [k, r] of routes) if (r.txDevice === dev.name && r.txChannel === name) keys.add(k);
+  }
+  return [...keys];
+}
+
 export function disconnectDevice(name, side) {
   const d = deviceInfo(name);
   const o = deviceObj(name);
@@ -661,12 +685,12 @@ export function copySelection() {
   const objs = S.design.objects.filter((o) => S.sel.objects.has(o.id));
   if (!objs.length) return 0;
   clip = JSON.parse(JSON.stringify(objs));
-  try { localStorage.setItem('patchbay.clipboard', JSON.stringify(clip)); } catch (_) {}
+  try { localStorage.setItem('flowpatch.clipboard', JSON.stringify(clip)); } catch (_) {}
   return objs.length;
 }
 export function pasteClipboard(offset = 30) {
   let items = clip;
-  if (!items) { try { items = JSON.parse(localStorage.getItem('patchbay.clipboard') || 'null'); } catch (_) {} }
+  if (!items) { try { items = JSON.parse(localStorage.getItem('flowpatch.clipboard') || 'null'); } catch (_) {} }
   if (!items || !items.length) return { pasted: 0, skipped: 0 };
   // A device can appear only once per page; devices already here are skipped.
   const fresh = items.filter((o) => o.type !== 'device' || !deviceObj(o.device));
@@ -783,15 +807,19 @@ function infoHtml(t) {
     const txc = deviceInfo(r.txDevice).tx.find((c) => c.name === r.txChannel);
     return `<div class="wi-flow"><div class="wi-end"><small>FROM · output ${txc ? txc.num : ''}</small><b>${esc(r.txDevice)}</b>${esc(r.txChannel)}</div>
       <div class="wi-arrow">➜</div>
-      <div class="wi-end"><small>TO · input ${num}</small><b>${esc(dev)}</b>${esc(chName(dev, 'rx', num))}</div></div>${stPill(r)}`;
+      <div class="wi-end"><small>TO · input ${num}</small><b>${esc(dev)}</b>${esc(chName(dev, 'rx', num))}</div></div>${stPill(r)}${S.design.wireLocks?.[t.dataset.key] && !lockBroken(t.dataset.key, routes) ? ' <span class="pill lockpill">🔒 Locked</span>' : ''}`;
   }
   if (t.dataset.kind === 'tag') return `<div class="wi-title">Click to go to <b>${esc(t.dataset.dev)}</b></div>`;
   const o = objById(t.dataset.id); if (!o) return '';
   const num = Number(t.dataset.num);
   if (t.dataset.side === 'rx') {
     const r = routes.get(rkey(o.device, num));
+    const lk = S.design.wireLocks?.[rkey(o.device, num)];
+    const lockLine = !lk ? '' : lockBroken(rkey(o.device, num), routes)
+      ? `<div class="wi-line warn">🔒 Locked to <b>${esc(lk.txDevice)}</b> · ${esc(lk.txChannel)}, but ${r ? 'another source feeds it now' : 'it is not connected now'}. Right-click to restore or unlock.</div>`
+      : '<div class="wi-line">🔒 Wire locked: unlock it to change or remove it</div>';
     return `<div class="wi-title">Input ${num} · <b>${esc(chName(o.device, 'rx', num))}</b> on ${esc(o.device)}</div>${levelLine(o.device, 'rx', num)}`
-      + (r ? `<div class="wi-line">⬅ fed by <b>${esc(r.txDevice)}</b> · ${esc(r.txChannel)}</div>${stPill(r)}` : '<div class="wi-line muted">Not connected — drag an output here</div>');
+      + (r ? `<div class="wi-line">⬅ fed by <b>${esc(r.txDevice)}</b> · ${esc(r.txChannel)}</div>${stPill(r)}` : '<div class="wi-line muted">Not connected — drag an output here</div>') + lockLine;
   }
   const name = chName(o.device, 'tx', num);
   const raw = (deviceInfo(o.device).tx || []).find((c) => c.num === num)?.name;

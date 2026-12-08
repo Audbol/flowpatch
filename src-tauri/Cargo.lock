@@ -1008,6 +1008,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowpatch"
+version = "0.6.0"
+dependencies = [
+ "if-addrs",
+ "rfd",
+ "serde",
+ "serde_json",
+ "socket2 0.5.10",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2470,19 +2483,6 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link 0.2.1",
-]
-
-[[package]]
-name = "patchbay"
-version = "0.5.2"
-dependencies = [
- "if-addrs",
- "rfd",
- "serde",
- "serde_json",
- "socket2 0.5.10",
- "tauri",
- "tauri-build",
 ]
 
 [[package]]

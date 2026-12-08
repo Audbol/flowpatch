@@ -1,6 +1,6 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor } from './state.js';
-import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, zoomToFit, zoomBy, autoArrange, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor } from './state.js';
+import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, zoomToFit, zoomBy, autoArrange, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
 const $ = (s) => document.querySelector(s);
@@ -8,8 +8,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 let propsDevice = null;
 // ---------- boot ----------
-try { const saved = JSON.parse(localStorage.getItem('patchbay.design')); if (saved) loadDesign(saved); } catch (_) {}
-S.mode = localStorage.getItem('patchbay.mode') || 'live';
+try { const saved = JSON.parse(localStorage.getItem('flowpatch.design')); if (saved) loadDesign(saved); } catch (_) {}
+S.mode = localStorage.getItem('flowpatch.mode') || 'live';
 initCanvas($('#canvas'));
 initMatrix($('#matrix'));
 connect();
@@ -131,7 +131,7 @@ function setMode(m, silent) {
     const diff = computeDiff();
     if (diff.length && !confirm(`Your offline design has ${diff.length} routing change(s) that are not on the network.\n\nGoing live discards them and shows the network as it is. Use "Send to network" first to keep them.\n\nGo live anyway?`)) return;
   }
-  S.mode = m; localStorage.setItem('patchbay.mode', m);
+  S.mode = m; localStorage.setItem('flowpatch.mode', m);
   if (m === 'live') syncDesignFromNetwork();
   document.body.classList.toggle('offline', m === 'offline');
   changed();
@@ -166,7 +166,7 @@ function renderChrome() {
   $('#empty-hint').hidden = !(S.view === 'canvas' && !S.design.objects.length);
   const sel = S.sel.objects.size ? `${S.sel.objects.size} object(s) selected` : S.sel.pins.length ? `${S.sel.pins.length} node(s) selected — drag one to wire them all` : S.sel.wire ? '1 wire selected' : '';
   $('#status-sel').textContent = sel;
-  document.title = `${S.design.name} — Patchbay`;
+  document.title = `${S.design.name} — FlowPatch`;
 }
 
 // ---------- clock badges ----------
@@ -185,7 +185,7 @@ function renderClockChip() {
   const el = $('#clock-chip'); if (!el) return;
   const s = clockSummary();
   let text, cls = '', title;
-  if (!s.listening) { text = 'Clock: not monitored'; cls = 'muted'; title = 'Patchbay could not listen for clock (PTP) messages. See the event log.'; }
+  if (!s.listening) { text = 'Clock: not monitored'; cls = 'muted'; title = 'FlowPatch could not listen for clock (PTP) messages. See the event log.'; }
   else if (s.split) { text = `⚠ ${s.split.length} clock leaders`; cls = 'bad'; title = `More than one device is acting as Dante clock leader: ${s.split.map(leaderName).join(', ')}.\nThis usually means the network is split (different VLANs/switches) or a device is isolated, and audio between them will not stay in sync.`; }
   else if (s.primary) { text = `Clock leader: ${leaderName(s.primary)}${s.primary.info.preferred ? ' ★' : ''}`; cls = 'ok'; title = `${clockTitle(s.primary.info)}\nClock ID ${s.primary.info.clockId}  ·  ${s.primary.ip}\nClick to show this device.`; }
   else if (s.onlineDante) { text = 'Clock: no leader heard'; cls = 'warn'; title = 'No Dante clock leader has been heard on the network yet. If this persists, check that this PC is on the same network/VLAN as the devices.'; }
@@ -206,7 +206,7 @@ function showClockDialog() {
     .sort((a, b) => (a.c?.role === 'leader' ? 0 : a.c ? 1 : 2) - (b.c?.role === 'leader' ? 0 : b.c ? 1 : 2) || a.d.name.localeCompare(b.d.name));
   const extra = s.leaders.filter((l) => !l.device);
   modal(`<h3>Clock status</h3>
-    ${!s.listening ? '<p class="warn">Patchbay could not listen for clock (PTP) messages, so roles below may be missing. See the event log.</p>' : ''}
+    ${!s.listening ? '<p class="warn">FlowPatch could not listen for clock (PTP) messages, so roles below may be missing. See the event log.</p>' : ''}
     ${s.split ? `<p class="warn">More than one Dante clock leader: ${s.split.map((l) => esc(leaderName(l))).join(', ')}. Devices following different leaders will drift apart. Check cabling, VLANs and switch settings.</p>` : ''}
     <div class="difftab"><table class="clocktab"><tr><th>Device</th><th>Role</th><th>Preferred Leader</th><th>Clock ID</th><th>PTP</th><th></th></tr>
     ${rows.map(({ d, c }) => `<tr><td>${esc(d.name)}</td><td>${c ? (c.role === 'leader' ? '<b>Leader</b>' : 'Follower') : '<span class="muted">not heard</span>'}</td><td>${prefText(d, c)}</td><td class="muted">${esc(c?.clockId || '')}</td><td class="muted">${c ? (c.ptpVersion === 1 ? 'v1 (Dante)' : `v2 (AES67) d${esc(c.domain)}`) : ''}</td>
@@ -238,7 +238,7 @@ function chooseLeader(name) {
   modal(`<h3>Make ${esc(name)} the clock leader?</h3>
     <p>Sets <b>Preferred Leader</b> on ${esc(name)}${others.length ? ` and clears it on ${others.map(esc).join(', ')}` : ''}. Every device then re-synchronises to the new leader: <b>expect a short audio dropout</b>.</p>
     ${S.net.devices.some((x) => x.online && x.preferredLeader == null) ? '<p class="muted">Some devices did not report their Preferred Leader setting. If one of them has it set, the election may still pick it.</p>' : ''}
-    ${dante ? '<p class="warn">Experimental on real hardware: this clock-settings command follows the open-source netaudio project and has not been verified on your devices yet. Patchbay reads the setting back to confirm it.</p>' : ''}`,
+    ${dante ? '<p class="warn">Experimental on real hardware: this clock-settings command follows the open-source netaudio project and has not been verified on your devices yet. FlowPatch reads the setting back to confirm it.</p>' : ''}`,
   'Make leader', async () => {
     const r = await setPreferred(name, true, true);
     if (!r) return;
@@ -294,7 +294,8 @@ function designProps() {
   return `<label>Design name<input data-dprop="name" value="${esc(S.design.name)}"></label>
     <dl class="kv"><dt>Devices on canvas</dt><dd>${devs}</dd><dt>Routes in design</dt><dd>${Object.keys(S.design.routes).length}</dd>
     <dt>Network</dt><dd>${S.net.devices.length} device(s)</dd></dl>
-    <p class="muted">Select an object, wire or node to see its properties.</p>`;
+    <p class="muted">Select an object, wire or node to see its properties.</p>
+    ${S.net.devices.some((d) => d.driver === 'sim') ? '<p class="muted">Simulated devices: select one to choose the test signal on its outputs (music, speech, tone, noise or silence) and its level. Turn on ▮ Meters to watch it.</p>' : ''}`;
 }
 
 function deviceProps(name, o) {
@@ -306,11 +307,15 @@ function deviceProps(name, o) {
   const lblIn = (side, c) => `<input class="chl" data-chl="${side}" data-dev="${esc(name)}" data-num="${c.num}" value="${esc(chLabel(name, side, c.num))}" placeholder="canvas label" title="Canvas label: changes only this design, not the device">`;
   const rows = d.rx.map((c) => {
     const r = routes.get(rkey(name, c.num));
-    return `<tr><td class="num">${c.num}</td><td>${esc(c.name)}${pen('rx', c)}${lblIn('rx', c)}</td><td>${r ? `<span class="pill st-${r.state}" title="${esc(r.label)}">${esc(r.txChannel)}@${esc(r.txDevice)}</span>` : '<span class="muted">—</span>'}</td></tr>`;
+    const lk = wireLock(name, c.num), lkb = lk && lockBroken(rkey(name, c.num), routes);
+    const lkMark = lk ? ` <span class="${lkb ? 'bad' : ''}" title="${esc(lkb ? `Locked to ${lk.txChannel}@${lk.txDevice}, not connected that way now` : 'Wire locked')}">🔒</span>` : '';
+    return `<tr><td class="num">${c.num}</td><td>${esc(c.name)}${pen('rx', c)}${lblIn('rx', c)}</td><td>${r ? `<span class="pill st-${r.state}" title="${esc(r.label)}">${esc(r.txChannel)}@${esc(r.txDevice)}</span>` : '<span class="muted">—</span>'}${lkMark}</td></tr>`;
   }).join('');
   const subs = d.tx.map((c) => {
     let n = 0; for (const r of routes.values()) if (r.txDevice === name && r.txChannel === c.name) n++;
-    return `<tr><td class="num">${c.num}</td><td>${esc(c.name)}${pen('tx', c)}${lblIn('tx', c)}</td><td>${n ? `${n} receiver${n > 1 ? 's' : ''}` : '<span class="muted">—</span>'}</td></tr>`;
+    const own = d.signal?.ch?.[c.num];
+    const sigMark = own ? ` <span class="muted" title="Own simulated signal">∿ ${esc(sigName(own.type))}${own.type === 'auto' || own.type === 'off' ? '' : ` ${own.level}`}</span>` : '';
+    return `<tr><td class="num">${c.num}</td><td>${esc(c.name)}${pen('tx', c)}${lblIn('tx', c)}</td><td>${n ? `${n} receiver${n > 1 ? 's' : ''}` : '<span class="muted">—</span>'}${sigMark}</td></tr>`;
   }).join('');
   const isSim = d.driver === 'sim';
   const g = d.diag;
@@ -354,6 +359,7 @@ function deviceProps(name, o) {
     ${o ? '' : `<button class="wide" data-pcmd="place" data-dev="${esc(name)}">Place on canvas</button>`}
     ${canWrite && !isLocked(name) ? `<button class="wide" data-pcmd="ren-dev" data-dev="${esc(name)}">Rename device on network…</button>` : ''}
     ${isSim ? `<button class="wide" data-pcmd="sim-online" data-dev="${esc(name)}" data-on="${d.online ? 0 : 1}">${d.online ? 'Simulate going offline' : 'Bring back online'}</button>` : ''}
+    ${isSim && d.present && d.tx.length ? signalHtml(name, d) : ''}
     ${d.rx.length ? `<h4>Receive channels</h4><table class="chtab"><tr><th>#</th><th>Name</th><th>Source</th></tr>${rows}</table>` : ''}
     ${d.tx.length ? `<h4>Transmit channels</h4><table class="chtab"><tr><th>#</th><th>Name</th><th>Feeds</th></tr>${subs}</table>` : ''}
     ${health}`;
@@ -367,32 +373,42 @@ function wireProps(k) {
   return `<h4>Subscription</h4><dl class="kv">
     <dt>From (TX)</dt><dd>${esc(r.txDevice)} · ${esc(r.txChannel)}</dd>
     <dt>To (RX)</dt><dd>${esc(dev)} · ${num} ${esc(rxName || '')}</dd>
-    <dt>Status</dt><dd><span class="pill st-${r.state}">${esc(r.label || r.state)}</span></dd></dl>
-    <button class="wide danger" data-pcmd="del">Delete wire</button>`;
+    <dt>Status</dt><dd><span class="pill st-${r.state}">${esc(r.label || r.state)}</span></dd>
+    <dt>Lock</dt><dd>${wireLock(dev, num) ? '🔒 Locked' : 'Not locked'}</dd></dl>
+    <button class="wide lock-btn${wireLock(dev, num) ? ' active' : ''}" data-pcmd="wlock" data-key="${esc(k)}" title="A locked wire can't be deleted, and its input can't be given another source, until it is unlocked. Saved with the design.">${wireLock(dev, num) ? '🔒 Locked — click to unlock' : '🔓 Lock wire'}</button>
+    <button class="wide danger" data-pcmd="del"${wireLock(dev, num) ? ' disabled title="Unlock the wire first"' : ''}>Delete wire</button>`;
 }
 
 $('#props').addEventListener('change', (e) => {
   const t = e.target;
+  if (t.dataset.sig) {
+    const row = t.closest('.sigrow');
+    sendSignal(t.dataset.dev, null, row.querySelector('[data-sig="type"]').value, Number(row.querySelector('[data-sig="level"]').value));
+    return;
+  }
   if (t.dataset.chl) { checkpoint(); setChLabel(t.dataset.dev, t.dataset.chl, Number(t.dataset.num), t.value); }
   if (t.classList.contains('colpick')) { checkpoint(); setDeviceColor(t.dataset.dev, t.value); renderProps(); }
 });
 $('#props').addEventListener('input', (e) => {
   const t = e.target;
+  if (t.dataset.sig === 'level') { t.closest('.sigrow').querySelector('.sigval').textContent = `${t.value} dBFS`; return; }
   if (t.dataset.chl) return;
   if (t.classList.contains('colpick')) { S.design.colors[t.dataset.dev] = t.value; render(); return; } // live preview while picking
   if (t.dataset.dprop) { S.design.name = t.value; changed(); return; }
   if (!t.dataset.prop) return;
   const o = S.design.objects.find((x) => S.sel.objects.has(x.id)); if (!o) return;
   o[t.dataset.prop] = t.type === 'number' ? Number(t.value) : t.value;
-  render(); renderChrome(); localStorage.setItem('patchbay.design', JSON.stringify(S.design));
+  render(); renderChrome(); localStorage.setItem('flowpatch.design', JSON.stringify(S.design));
 });
 $('#props').addEventListener('click', (e) => {
   const b = e.target.closest('[data-pcmd]'); if (!b) return;
   if (b.dataset.pcmd === 'del') deleteSelection();
   if (b.dataset.pcmd === 'color') { checkpoint(); setDeviceColor(b.dataset.dev, b.dataset.c); renderProps(); return; }
   if (b.dataset.pcmd === 'lock') { setLocked([b.dataset.dev], !isLocked(b.dataset.dev)); renderProps(); renderChrome(); }
+  if (b.dataset.pcmd === 'wlock') { const [d, n] = splitKey(b.dataset.key); setWireLocked([b.dataset.key], !wireLock(d, n)); renderProps(); }
   if (b.dataset.pcmd === 'place') { setView('canvas'); addDevice(b.dataset.dev); }
   if (b.dataset.pcmd === 'sim-online') api('/api/sim/online', { name: b.dataset.dev, online: b.dataset.on === '1' });
+  if (b.dataset.pcmd === 'sig-reset') sendSignal(b.dataset.dev, Object.keys(netDevice(b.dataset.dev)?.signal?.ch || {}).map(Number), 'device', 0);
   if (b.dataset.pcmd === 'ren-dev') renameDeviceDialog(b.dataset.dev);
   if (b.dataset.pcmd === 'ren-ch') renameChannelDialog(b.dataset.dev, b.dataset.side, Number(b.dataset.num));
 });
@@ -402,10 +418,18 @@ function showContextMenu({ x, y, hit, world }) {
   const items = [];
   if (hit.kind === 'pin') {
     const pins = S.sel.pins.some((p) => p.obj === hit.id && p.side === hit.side && p.num === hit.num) ? S.sel.pins : [{ obj: hit.id, side: hit.side, num: hit.num }];
+    items.push(...wireLockItems(wireKeysOfPins(pins)));
+    const po = S.design.objects.find((q) => q.id === hit.id);
+    if (hit.side === 'tx' && netDevice(po?.device)?.driver === 'sim') {
+      const nums = pins.filter((p) => p.obj === hit.id && p.side === 'tx').map((p) => p.num);
+      items.push([`∿ Simulated signal${nums.length > 1 ? ` on ${nums.length} outputs` : ''}…`, () => signalDialog(po.device, nums)]);
+    }
     items.push([pins.length > 1 ? `Disconnect ${pins.length} nodes` : (hit.side === 'rx' ? 'Disconnect input' : 'Disconnect all wires from output'), () => disconnectPins(pins)]);
   } else if (hit.kind === 'wire') {
     S.sel.wire = hit.key; render();
-    items.push(['Delete wire', () => deleteSelection()]);
+    const [wd, wn] = splitKey(hit.key), locked = !!wireLock(wd, wn);
+    items.push([locked ? '🔓 Unlock wire' : '🔒 Lock wire', () => { setWireLocked([hit.key], !locked); renderProps(); }]);
+    items.push([locked ? 'Delete wire (unlock it first)' : 'Delete wire', () => deleteSelection(), !locked]);
   } else if (hit.kind === 'obj') {
     const o = S.design.objects.find((q) => q.id === hit.id);
     if (!S.sel.objects.has(o.id)) { S.sel.objects = new Set([o.id]); render(); renderProps(); }
@@ -418,6 +442,7 @@ function showContextMenu({ x, y, hit, world }) {
       items.push(['Disconnect all inputs', () => disconnectDevice(o.device, 'rx')]);
       items.push(['Disconnect all outputs', () => disconnectDevice(o.device, 'tx')]);
       items.push(['Wire 1:1 from…', () => pickSource(o.device)]);
+      items.push(...wireLockItems(deviceInfo(o.device).rx.map((c) => rkey(o.device, c.num)).filter((k) => effectiveRoutes().has(k) || S.design.wireLocks?.[k]), 'input wire'));
       items.push(null);
       items.push([o.show === 'used' ? 'Show all channels' : 'Show only connected channels', () => { checkpoint(); o.show = o.show === 'used' ? 'all' : 'used'; changed(); }]);
       items.push([o.wires === 'labels' ? 'Draw wires as lines' : 'Show wires as labels', () => { checkpoint(); o.wires = o.wires === 'labels' ? 'lines' : 'labels'; changed(); }]);
@@ -439,6 +464,20 @@ function showContextMenu({ x, y, hit, world }) {
     items.push(['Zoom to fit', zoomToFit]);
   }
   openMenu(items, x, y);
+}
+/** Menu items to lock / unlock the wires into these receive channels, and to restore broken locks. */
+function wireLockItems(keys, what) {
+  if (!keys.length) return [];
+  const routes = effectiveRoutes();
+  const locked = keys.filter((k) => S.design.wireLocks?.[k]);
+  const lockable = keys.filter((k) => !S.design.wireLocks?.[k] && routes.has(k));
+  const broken = locked.filter((k) => lockBroken(k, routes) && netDevice(splitKey(k)[0])?.online);
+  const n = (a) => (what ? `${a.length} ${what}${a.length === 1 ? '' : 's'}` : a.length === 1 ? 'wire' : `${a.length} wires`);
+  const items = [];
+  if (lockable.length) items.push([`🔒 Lock ${n(lockable)}`, () => { setWireLocked(lockable, true); renderProps(); }]);
+  if (locked.length) items.push([`🔓 Unlock ${n(locked)}`, () => { setWireLocked(locked, false); renderProps(); }]);
+  if (broken.length) items.push([`Restore locked ${broken.length === 1 ? 'source' : `sources (${broken.length})`}`, () => applyRoutes(broken.map((k) => { const [d, num] = splitKey(k); const l = S.design.wireLocks[k]; return { rxDevice: d, rxChannel: num, txDevice: l.txDevice, txChannel: l.txChannel }; }))]);
+  return items;
 }
 function hideMenu() { $('#menu').hidden = true; }
 function openMenu(items, x, y) {
@@ -475,8 +514,8 @@ const pageFileName = () => `${S.design.name} - ${S.design.pages[S.design.page].n
 async function exportSVG() {
   if (S.view !== 'canvas') setView('canvas');
   const svgText = pageSVG();
-  if (window.PatchbayNative?.saveText) {
-    try { const p = await window.PatchbayNative.saveText(svgText, pageFileName(), 'svg', 'SVG image'); if (p) toast(`Exported ${p}`); }
+  if (window.FlowPatchNative?.saveText) {
+    try { const p = await window.FlowPatchNative.saveText(svgText, pageFileName(), 'svg', 'SVG image'); if (p) toast(`Exported ${p}`); }
     catch (err) { toast(String(err), 'error'); }
     return;
   }
@@ -565,19 +604,50 @@ function modal(html, okText, onOk, onCancel) {
   m.querySelector('[data-m="ok"]')?.focus();
 }
 
+// ---------- simulated signal (demo / simulator devices only) ----------
+const SIG_TYPES = [['auto', 'Demo mix (varied)'], ['music', 'Music'], ['speech', 'Speech'], ['tone', 'Steady tone'], ['noise', 'Pink noise'], ['off', 'Silence']];
+const sigName = (t) => (SIG_TYPES.find(([v]) => v === t) || [t, t])[1];
+const sigNoLevel = (t) => t === 'auto' || t === 'off' || t === 'device';
+function signalHtml(name, d) {
+  const s = d.signal || { type: 'auto', level: -18, ch: {} };
+  const own = Object.keys(s.ch || {}).length;
+  return `<h4>Simulated signal</h4>
+    <div class="sigrow"><select data-sig="type" data-dev="${esc(name)}" title="What the outputs play">${SIG_TYPES.map(([v, l]) => `<option value="${v}"${s.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <input type="range" min="-60" max="0" step="1" value="${s.level}" data-sig="level" data-dev="${esc(name)}" title="Level (dBFS)"${sigNoLevel(s.type) ? ' disabled' : ''}><span class="sigval">${sigNoLevel(s.type) ? '' : `${s.level} dBFS`}</span></div>
+    <p class="muted">Plays on all ${d.tx.length} outputs; inputs wired to them show the same level. A tone at 0 dBFS shows clipping.
+      ${own ? `${own} output${own > 1 ? 's play' : ' plays'} its own signal. <button class="link" data-pcmd="sig-reset" data-dev="${esc(name)}">Reset ${own > 1 ? 'them' : 'it'}</button>` : 'Right-click an output to give it its own signal.'}</p>`;
+}
+async function sendSignal(dev, channels, type, level) {
+  try { await api('/api/sim/signal', { name: dev, channels, type, level }); }
+  catch (err) { toast(err.message, 'error'); return; }
+  if (!S.meters) { setMeterMode(true); toast('Level meters turned on so you can see the signal'); }
+}
+function signalDialog(dev, nums) {
+  const s = netDevice(dev)?.signal || { type: 'auto', level: -18, ch: {} };
+  const cur = nums.length === 1 ? s.ch?.[nums[0]] : null;
+  const lv = cur ? cur.level : s.level;
+  modal(`<h3>Simulated signal: ${nums.length === 1 ? `output ${nums[0]}` : `${nums.length} outputs`} on ${esc(dev)}</h3>
+    <label>Signal<select id="sig-type"><option value="device"${cur ? '' : ' selected'}>Same as the device (${esc(sigName(s.type))})</option>${SIG_TYPES.map(([v, l]) => `<option value="${v}"${cur?.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label>Level <span id="sig-val">${lv} dBFS</span><input id="sig-level" type="range" min="-60" max="0" step="1" value="${lv}"></label>
+    <p class="muted">Inputs wired to ${nums.length === 1 ? 'this output' : 'these outputs'} show the same level. A tone at 0 dBFS shows clipping.</p>`,
+  'Apply', () => { sendSignal(dev, nums, $('#sig-type').value, Number($('#sig-level').value)); });
+  const sync = () => { const off = sigNoLevel($('#sig-type').value); $('#sig-level').disabled = off; $('#sig-val').textContent = off ? '' : `${$('#sig-level').value} dBFS`; };
+  $('#sig-level').addEventListener('input', sync); $('#sig-type').addEventListener('change', sync); sync();
+}
+
 // ---------- confirmation mode ----------
 // ---------- theme: Auto (follows the system) / Light / Dark ----------
 const THEMES = ['auto', 'light', 'dark'];
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
-  const t = localStorage.getItem('patchbay.theme') || 'auto';
+  const t = localStorage.getItem('flowpatch.theme') || 'auto';
   document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && darkMq.matches) ? 'dark' : 'light';
   const b = $('#theme-toggle');
   if (b) { b.textContent = { auto: '◐ Auto', light: '☀ Light', dark: '☾ Dark' }[t]; b.title = `Theme: ${t === 'auto' ? 'follows the system setting' : t}. Click to change.`; }
 }
 $('#theme-toggle').addEventListener('click', () => {
-  const t = localStorage.getItem('patchbay.theme') || 'auto';
-  localStorage.setItem('patchbay.theme', THEMES[(THEMES.indexOf(t) + 1) % 3]);
+  const t = localStorage.getItem('flowpatch.theme') || 'auto';
+  localStorage.setItem('flowpatch.theme', THEMES[(THEMES.indexOf(t) + 1) % 3]);
   applyTheme(); render();
 });
 darkMq.addEventListener?.('change', () => { applyTheme(); render(); });
@@ -590,13 +660,13 @@ applyTheme();
 // an event stream from the Node server, or the in-page simulator in the demo.
 let meterUnsub = null;
 function subscribeMeters(cb) {
-  if (window.PatchbayMeters) return window.PatchbayMeters.subscribe(cb);
+  if (window.FlowPatchMeters) return window.FlowPatchMeters.subscribe(cb);
   const es = new EventSource('/api/meters/stream');
   es.addEventListener('meters', (e) => cb(JSON.parse(e.data)));
   return () => es.close();
 }
 function setMeterMode(on) {
-  S.meters = on; localStorage.setItem('patchbay.meters', on ? '1' : '0');
+  S.meters = on; localStorage.setItem('flowpatch.meters', on ? '1' : '0');
   const b = $('#meter-toggle'); b.classList.toggle('active', on);
   b.title = on ? 'Level meters are on. Shown for simulated devices and for Dante devices that broadcast signal presence. Click to hide.' : 'Show level meters on every channel';
   if (meterUnsub) { meterUnsub(); meterUnsub = null; }
@@ -604,11 +674,11 @@ function setMeterMode(on) {
   if (on) meterUnsub = subscribeMeters(setMeters); else setMeters({});
 }
 $('#meter-toggle').addEventListener('click', () => setMeterMode(!S.meters));
-setMeterMode(localStorage.getItem('patchbay.meters') === '1');
+setMeterMode(localStorage.getItem('flowpatch.meters') === '1');
 
-S.confirm = localStorage.getItem('patchbay.confirm') === '1';
+S.confirm = localStorage.getItem('flowpatch.confirm') === '1';
 function setConfirm(on) {
-  S.confirm = on; localStorage.setItem('patchbay.confirm', on ? '1' : '0');
+  S.confirm = on; localStorage.setItem('flowpatch.confirm', on ? '1' : '0');
   toast(on ? 'Confirmation mode on: live routing changes are shown for approval first' : 'Confirmation mode off');
   renderChrome();
 }
@@ -683,7 +753,7 @@ function saveSnapshotDialog() {
   });
 }
 function snapshotChanges(sn) {
-  const changes = [], offline = new Set(), locked = new Set();
+  const changes = [], offline = new Set(), locked = new Set(), lockedWires = [];
   for (const [k, want] of Object.entries(sn.routes)) {
     const [dev, num] = splitKey(k);
     if (S.mode === 'live' && !netDevice(dev)?.online) { offline.add(dev); continue; }
@@ -691,22 +761,24 @@ function snapshotChanges(sn) {
     if (!deviceInfo(dev).rx.some((c) => c.num === num)) continue;
     const have = currentRoute(dev, num);
     if ((want?.txDevice || null) !== (have?.txDevice || null) || (want?.txChannel || null) !== (have?.txChannel || null)) {
+      if (lockBreakBy({ rxDevice: dev, rxChannel: num, txDevice: want?.txDevice, txChannel: want?.txChannel })) { lockedWires.push(k); continue; }
       changes.push({ rxDevice: dev, rxChannel: num, rxName: deviceInfo(dev).rx.find((c) => c.num === num)?.name || '', txDevice: want?.txDevice || null, txChannel: want?.txChannel || null, from: have });
     }
   }
-  return { changes, offline: [...offline], locked: [...locked] };
+  return { changes, offline: [...offline], locked: [...locked], lockedWires };
 }
 function recallSnapshot(i) {
   const sn = S.design.snapshots[i]; if (!sn) return;
   if (S.mode === 'live' && S.net.readOnly) { toast(READ_ONLY_MSG, 'error'); return; }
-  const { changes, offline, locked } = snapshotChanges(sn);
-  if (!changes.length) { toast(offline.length ? `Nothing to change on online devices. Not online: ${offline.join(', ')}` : `Routing already matches “${sn.name}”`); return; }
+  const { changes, offline, locked, lockedWires } = snapshotChanges(sn);
+  if (!changes.length) { toast(lockedWires.length ? `Nothing to change: the only differences are ${lockedWires.length} locked wire(s)` : offline.length ? `Nothing to change on online devices. Not online: ${offline.join(', ')}` : `Routing already matches “${sn.name}”`); return; }
   const rows = changes.map((c) => `<tr><td>${esc(c.rxDevice)} · ${c.rxChannel} ${esc(c.rxName)}</td><td class="muted">${c.from ? esc(`${c.from.txChannel}@${c.from.txDevice}`) : '—'}</td><td>→</td><td>${c.txDevice ? esc(`${c.txChannel}@${c.txDevice}`) : '<i>clear</i>'}</td></tr>`).join('');
   const where = S.mode === 'live' ? 'on the network now' : 'in this offline design (use Send to network afterwards)';
   modal(`<h3>Recall “${esc(sn.name)}”</h3>
     <p>${changes.length} receive channel(s) on ${new Set(changes.map((c) => c.rxDevice)).size} device(s) will change ${where}.</p>
     ${offline.length ? `<p class="warn">Skipped (not online): ${offline.map(esc).join(', ')}</p>` : ''}
     ${locked.length ? `<p class="warn">Skipped (🔒 locked): ${locked.map(esc).join(', ')}</p>` : ''}
+    ${lockedWires.length ? `<p class="warn">Skipped: ${lockedWires.length} 🔒 locked wire${lockedWires.length > 1 ? 's' : ''}</p>` : ''}
     <div class="difftab"><table><tr><th>Receiver</th><th>Now</th><th></th><th>Snapshot</th></tr>${rows}</table></div>`,
   S.mode === 'live' ? 'Recall to network' : 'Recall into design', () => {
     applyRoutes(changes.map(({ rxDevice, rxChannel, txDevice, txChannel }) => ({ rxDevice, rxChannel, txDevice, txChannel })), { confirmed: true });
@@ -738,15 +810,17 @@ $('#snap-list').addEventListener('contextmenu', (e) => { const li = e.target.clo
 // ---------- send (compile) ----------
 function showSendDialog() {
   if (S.net.readOnly) { toast(READ_ONLY_MSG, 'error'); return; }
-  const diff = computeDiff();
+  const lockedOut = [];
+  const diff = computeDiff(lockedOut);
   const skipped = [...placedDeviceNames()].filter((n) => !netDevice(n)?.online);
   const lockedDevs = [...placedDeviceNames()].filter((n) => isLocked(n) && netDevice(n)?.online);
-  if (!diff.length) { toast(skipped.length ? `Nothing to send. ${skipped.length} device(s) in the design are not online.` : 'Network already matches the design'); return; }
+  if (!diff.length) { toast(lockedOut.length ? `Nothing to send: the only differences are ${lockedOut.length} locked wire(s)` : skipped.length ? `Nothing to send. ${skipped.length} device(s) in the design are not online.` : 'Network already matches the design'); return; }
   const rows = diff.map((c) => `<tr><td>${esc(c.rxDevice)} · ${c.rxChannel} ${esc(c.rxName)}</td><td class="muted">${c.from ? esc(`${c.from.txChannel}@${c.from.txDevice}`) : '—'}</td><td>→</td><td>${c.txDevice ? esc(`${c.txChannel}@${c.txDevice}`) : '<i>clear</i>'}</td></tr>`).join('');
   modal(`<h3>Send design to network</h3>
     <p>${diff.length} receive channel(s) will change on ${new Set(diff.map((c) => c.rxDevice)).size} device(s).</p>
     ${skipped.length ? `<p class="warn">Skipped (not online): ${skipped.map(esc).join(', ')}</p>` : ''}
     ${lockedDevs.length ? `<p class="warn">Skipped (🔒 locked): ${lockedDevs.map(esc).join(', ')}</p>` : ''}
+    ${lockedOut.length ? `<p class="warn">Skipped: ${lockedOut.length} 🔒 locked wire${lockedOut.length > 1 ? 's' : ''}</p>` : ''}
     <div class="difftab"><table><tr><th>Receiver</th><th>Now</th><th></th><th>Design</th></tr>${rows}</table></div>`,
   'Send', () => {
     sendChanges(diff.map(({ rxDevice, rxChannel, txDevice, txChannel }) => ({ rxDevice, rxChannel, txDevice, txChannel }))).then((r) => {
@@ -759,22 +833,22 @@ function showSendDialog() {
 // ---------- files ----------
 async function saveFile() {
   const fname = S.design.name.replace(/[^\w\- ]+/g, '_') || 'design';
-  if (window.PatchbayNative) {
-    try { const p = await window.PatchbayNative.save(JSON.stringify(S.design, null, 2), fname); if (p) toast(`Saved ${p}`); }
+  if (window.FlowPatchNative) {
+    try { const p = await window.FlowPatchNative.save(JSON.stringify(S.design, null, 2), fname); if (p) toast(`Saved ${p}`); }
     catch (err) { toast(String(err), 'error'); }
     return;
   }
   const blob = new Blob([JSON.stringify(S.design, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${S.design.name.replace(/[^\w\- ]+/g, '_') || 'design'}.pbd.json`;
+  a.download = `${S.design.name.replace(/[^\w\- ]+/g, '_') || 'design'}.fpd.json`;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast('Design saved');
 }
 async function openDesign() {
   // Browser, and Android (no native open dialog): the web file picker.
-  if (!window.PatchbayNative || window.PatchbayNative.mobile) { $('#file-input').click(); return; }
-  try { const t = await window.PatchbayNative.open(); if (t) loadDesignText(t); }
+  if (!window.FlowPatchNative || window.FlowPatchNative.mobile) { $('#file-input').click(); return; }
+  try { const t = await window.FlowPatchNative.open(); if (t) loadDesignText(t); }
   catch (err) { toast(String(err), 'error'); }
 }
 function openFile(e) {
@@ -788,7 +862,7 @@ function loadDesignText(t) {
       loadDesign(JSON.parse(t));
       if (S.mode === 'live') {
         // Opening a design while live would silently overwrite the network — switch to offline so the user can review & Send.
-        S.mode = 'offline'; localStorage.setItem('patchbay.mode', 'offline'); document.body.classList.add('offline');
+        S.mode = 'offline'; localStorage.setItem('flowpatch.mode', 'offline'); document.body.classList.add('offline');
         toast('Opened in Offline mode — review, then "Send to network" to apply');
       }
       changed(); setTimeout(zoomToFit, 0);
@@ -798,8 +872,8 @@ function loadDesignText(t) {
 
 // ---------- desktop: network settings ----------
 async function showSettings() {
-  if (!window.PatchbayNative) return;
-  const s = await window.PatchbayNative.getSettings();
+  if (!window.FlowPatchNative) return;
+  const s = await window.FlowPatchNative.getSettings();
   const ifs = S.net.interfaces || [];
   modal(`<h3>Network settings</h3>
     <label><input type="checkbox" id="set-dante" ${s.dante ? 'checked' : ''} style="display:inline;width:auto"> Discover and control Dante devices</label>
@@ -807,19 +881,19 @@ async function showSettings() {
       <select id="set-iface"><option value="">All interfaces</option>${ifs.map((i) => `<option value="${esc(i.address)}" ${s.iface === i.address || s.iface === i.ifname ? 'selected' : ''}>${esc(i.ifname)} — ${esc(i.address)}</option>`).join('')}</select></label>
     <label><input type="checkbox" id="set-sim" ${s.simulator ? 'checked' : ''} style="display:inline;width:auto"> Add simulated demo devices</label>
     <label><input type="checkbox" id="set-ro" ${s.readOnly ? 'checked' : ''} style="display:inline;width:auto"> Read-only mode: watch the network but never change routing or names</label>
-    <p class="muted">Patchbay restarts to apply these settings. Your design is kept.</p>
+    <p class="muted">FlowPatch restarts to apply these settings. Your design is kept.</p>
     <h4>Troubleshooting</h4>
     <p class="muted">Saves a file with the device list, event log and the last few thousand control packets and discovery records. Send it along when something doesn't work on a real network.</p>
     <button class="wide" id="set-diag">Export diagnostics…</button>`,
   'Save & restart', () => {
-    const apply = () => window.PatchbayNative.setSettings({ dante: $('#set-dante').checked, simulator: $('#set-sim').checked, iface: $('#set-iface').value || null, readOnly: $('#set-ro').checked })
+    const apply = () => window.FlowPatchNative.setSettings({ dante: $('#set-dante').checked, simulator: $('#set-sim').checked, iface: $('#set-iface').value || null, readOnly: $('#set-ro').checked })
       .catch((err) => toast(String(err), 'error'));
     // A mobile app cannot restart itself: it closes, and the user opens it again.
-    if (window.PatchbayNative.mobile) setTimeout(() => modal('<h3>Settings saved</h3><p>Patchbay will now close. Open it again to use the new settings.</p>', 'Close Patchbay', apply), 0);
+    if (window.FlowPatchNative.mobile) setTimeout(() => modal('<h3>Settings saved</h3><p>FlowPatch will now close. Open it again to use the new settings.</p>', 'Close FlowPatch', apply), 0);
     else apply();
   });
   $('#set-diag').addEventListener('click', async () => {
-    try { const p = await window.PatchbayNative.exportDiagnostics(S.design); if (p) toast(`Diagnostics saved to ${p}`); }
+    try { const p = await window.FlowPatchNative.exportDiagnostics(S.design); if (p) toast(`Diagnostics saved to ${p}`); }
     catch (err) { toast(String(err), 'error'); }
   });
 }
@@ -910,8 +984,17 @@ window.addEventListener('keydown', (e) => {
   else if ((e.key === 'Delete' || e.key === 'Backspace') && S.view === 'canvas') { e.preventDefault(); deleteSelection(); }
   else if (e.key === 'Escape') { S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = []; hideMenu(); render(); renderProps(); }
   else if (e.key === 'f' && !mod) zoomToFit();
+  else if (e.key === 'l' && !mod && S.view === 'canvas') toggleSelectedWireLocks();
 });
 window.addEventListener('resize', () => emit('view'));
+function toggleSelectedWireLocks() {
+  const keys = S.sel.wire ? [S.sel.wire] : wireKeysOfPins(S.sel.pins);
+  if (!keys.length) return;
+  const lockAll = !keys.every((k) => S.design.wireLocks?.[k]);
+  const n = setWireLocked(keys, lockAll);
+  if (n) toast(`${lockAll ? '🔒 Locked' : '🔓 Unlocked'} ${n} wire${n > 1 ? 's' : ''}`);
+  renderProps();
+}
 
 // ---------- narrow screens (phones, Pi touchscreens): side panels become drawers ----------
 function setDrawer(which) {

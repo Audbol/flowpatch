@@ -1,9 +1,9 @@
-# Run Patchbay headless on a Raspberry Pi (or any Linux box) and use it from a browser.
-# Install:  sudo cp docs/systemd/patchbay.service /etc/systemd/system/
-#           sudo systemctl daemon-reload && sudo systemctl enable --now patchbay
+# Run FlowPatch headless on a Raspberry Pi (or any Linux box) and use it from a browser.
+# Install:  sudo cp docs/systemd/flowpatch.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now flowpatch
 # Then open http://<pi-address>:8740 from a computer or tablet on the same network.
 [Unit]
-Description=Patchbay Dante routing controller (headless)
+Description=FlowPatch Dante routing controller (headless)
 After=network-online.target
 Wants=network-online.target
 

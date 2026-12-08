@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    patchbay_lib::run()
+    flowpatch_lib::run()
 }

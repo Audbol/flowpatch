@@ -12,7 +12,7 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     // Android filters out multicast packets (mDNS discovery, PTP clock) unless an app holds this lock.
     val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-    multicastLock = wifi.createMulticastLock("patchbay").apply {
+    multicastLock = wifi.createMulticastLock("flowpatch").apply {
       setReferenceCounted(false)
       acquire()
     }

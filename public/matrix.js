@@ -56,7 +56,11 @@ export function renderMatrix(keepFocus) {
         }
         tch.forEach((tc, i) => {
           const hitc = r && r.txDevice === td.name && r.txChannel === tc.name;
-          body += `<td class="cell${i === 0 ? ' gstart' : ''}${hitc ? ' on st-' + r.state : ''}" data-act="x" data-rx="${esc(rd.name)}" data-rxn="${ch.num}" data-tx="${esc(td.name)}" data-txc="${esc(tc.name)}"></td>`;
+          const lk = S.design.wireLocks?.[rkey(rd.name, ch.num)];
+          const lockHere = lk && lk.txDevice === td.name && lk.txChannel === tc.name;
+          const lc = lockHere ? (hitc ? ' wlocked' : ' wlmiss') : '';
+          const lt = lockHere ? ` title="${hitc ? 'Locked wire: unlock it on the canvas to change it' : 'Locked source, not connected now'}"` : '';
+          body += `<td class="cell${i === 0 ? ' gstart' : ''}${hitc ? ' on st-' + r.state : ''}${lc}"${lt} data-act="x" data-rx="${esc(rd.name)}" data-rxn="${ch.num}" data-tx="${esc(td.name)}" data-txc="${esc(tc.name)}"></td>`;
         });
       }
       body += '</tr>';

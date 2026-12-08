@@ -46,6 +46,25 @@ pub struct Device {
     pub preferred_leader: Option<bool>,
     pub tx: Vec<TxCh>,
     pub rx: Vec<RxCh>,
+    /// Simulated devices only: the test signal on their outputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal: Option<SimSignal>,
+}
+
+/// Test signal on a simulated device's outputs: a device-wide setting and per-channel overrides.
+#[derive(Clone, Debug, Serialize)]
+pub struct SimSignal {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub level: f32,
+    pub ch: std::collections::BTreeMap<u16, ChSignal>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ChSignal {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub level: f32,
 }
 
 #[derive(Clone, Debug, Serialize)]
