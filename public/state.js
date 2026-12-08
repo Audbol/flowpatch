@@ -21,7 +21,7 @@ export function newPage(name) { return { id: Math.random().toString(36).slice(2,
 
 /** Design format v2: several canvas pages share one routing table. */
 export function newDesign() {
-  return withPageAccessors({ format: 'signalflow-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, wireLocks: {}, chLabels: {}, colors: {}, flags: {}, flagged: {}, flagColors: {} });
+  return withPageAccessors({ format: 'flowpatch-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, wireLocks: {}, chLabels: {}, colors: {}, flags: {}, flagged: {}, flagColors: {} });
 }
 
 /** design.objects / design.view always mean "the current page" (not saved: non-enumerable). */
@@ -34,7 +34,7 @@ function withPageAccessors(d) {
 
 // ---------- device locks ----------
 // A locked device's inputs cannot be re-routed or disconnected, it cannot be renamed, and its blocks stay put.
-// Locks belong to the design (saved with it), not to the device: Dante's own PIN lock is not available to SignalFlow.
+// Locks belong to the design (saved with it), not to the device: Dante's own PIN lock is not available to FlowPatch.
 export const isLocked = (name) => !!S.design.locks?.[name];
 export function setLocked(names, on) {
   S.design.locks ||= {};
@@ -341,7 +341,7 @@ function restore(e, plan) {
 
 // ---------- routing ----------
 /** changes: [{rxDevice, rxChannel, txDevice|null, txChannel|null}] */
-export const READ_ONLY_MSG = 'Read-only mode is on: SignalFlow will not change the network.';
+export const READ_ONLY_MSG = 'Read-only mode is on: FlowPatch will not change the network.';
 
 // Confirmation mode: the app shell registers a dialog that resolves true (go ahead) or false.
 let confirmHook = null;
@@ -552,13 +552,14 @@ let saveTimer;
 export function changed() {
   emit('render');
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => localStorage.setItem('signalflow.design', JSON.stringify(S.design)), 300);
+  saveTimer = setTimeout(() => localStorage.setItem('flowpatch.design', JSON.stringify(S.design)), 300);
 }
 
 export function loadDesign(obj) {
-  // 'flowpatch-design' and 'patchbay-design': files saved under the app's earlier names (FlowPatch, Patchbay)
-  if (!obj || !['signalflow-design', 'flowpatch-design', 'patchbay-design'].includes(obj.format)) throw new Error('Not a SignalFlow design file');
-  const o = { ...obj, format: 'signalflow-design' };
+  // 'patchbay-design': files saved before the app was renamed FlowPatch; 'signalflow-design': saved by 0.14.0,
+  // which was released as SignalFlow
+  if (!obj || !['flowpatch-design', 'patchbay-design', 'signalflow-design'].includes(obj.format)) throw new Error('Not a FlowPatch design file');
+  const o = { ...obj, format: 'flowpatch-design' };
   if (!o.pages) { // v1 files: one canvas
     o.pages = [{ ...newPage('Page 1'), objects: o.objects || [], view: o.view || { x: 60, y: 40, k: 1 } }];
     o.page = 0;

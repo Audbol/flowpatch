@@ -1,4 +1,4 @@
-// SignalFlow: Rust backend (Dante discovery/control + simulator) behind the canvas UI.
+// FlowPatch: Rust backend (Dante discovery/control + simulator) behind the canvas UI.
 // Builds for Windows, macOS, Linux (incl. Raspberry Pi) and Android.
 
 mod dante;
@@ -110,8 +110,8 @@ fn rename_channel(st: State<'_, AppState>, device: String, side: String, num: u1
 #[tauri::command(async)]
 fn export_diagnostics(app: AppHandle, st: State<'_, AppState>, design: Option<serde_json::Value>) -> Result<Option<String>, String> {
     let bundle = serde_json::json!({
-        "format": "signalflow-diagnostics",
-        "app": { "name": "SignalFlow", "version": app.package_info().version.to_string() },
+        "format": "flowpatch-diagnostics",
+        "app": { "name": "FlowPatch", "version": app.package_info().version.to_string() },
         "os": { "family": std::env::consts::OS, "arch": std::env::consts::ARCH },
         "createdMs": now_ms(),
         "settings": st.settings,
@@ -120,7 +120,7 @@ fn export_diagnostics(app: AppHandle, st: State<'_, AppState>, design: Option<se
         "packets": st.hub.diag.all(),
         "design": design,
     });
-    save_file(&app, "Save diagnostics", "SignalFlow diagnostics", "json", "signalflow-diagnostics.json", &serde_json::to_string_pretty(&bundle).unwrap())
+    save_file(&app, "Save diagnostics", "FlowPatch diagnostics", "json", "flowpatch-diagnostics.json", &serde_json::to_string_pretty(&bundle).unwrap())
 }
 
 /// Generic "save as" for exports (SVG of a canvas page, etc).
@@ -147,7 +147,7 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn save_design(app: AppHandle, json: String, name: String) -> Result<Option<String>, String> {
-    save_file(&app, "Save SignalFlow design", "SignalFlow design", "json", &format!("{name}.sfd.json"), &json)
+    save_file(&app, "Save FlowPatch design", "FlowPatch design", "json", &format!("{name}.fpd.json"), &json)
 }
 
 /// Desktop: native open dialog. Mobile: not used (the UI opens Android's file picker instead).
@@ -155,7 +155,7 @@ fn save_design(app: AppHandle, json: String, name: String) -> Result<Option<Stri
 fn open_design() -> Result<Option<String>, String> {
     #[cfg(desktop)]
     {
-        match rfd::FileDialog::new().set_title("Open SignalFlow design").add_filter("SignalFlow design", &["json"]).pick_file() {
+        match rfd::FileDialog::new().set_title("Open FlowPatch design").add_filter("FlowPatch design", &["json"]).pick_file() {
             Some(p) => std::fs::read_to_string(p).map(Some).map_err(|e| e.to_string()),
             None => Ok(None),
         }
@@ -170,7 +170,7 @@ fn platform() -> serde_json::Value {
     serde_json::json!({ "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "mobile": cfg!(mobile) })
 }
 
-/// Desktop: "Save as" dialog. Mobile: write into Download/SignalFlow (or the app's documents
+/// Desktop: "Save as" dialog. Mobile: write into Download/FlowPatch (or the app's documents
 /// folder if that is not writable) and return the path, since there is no save dialog.
 #[allow(unused_variables)]
 fn save_file(app: &AppHandle, title: &str, label: &str, ext: &str, file_name: &str, content: &str) -> Result<Option<String>, String> {
@@ -183,8 +183,8 @@ fn save_file(app: &AppHandle, title: &str, label: &str, ext: &str, file_name: &s
     }
     #[cfg(mobile)]
     {
-        let mut dirs: Vec<PathBuf> = vec![PathBuf::from("/storage/emulated/0/Download/SignalFlow")];
-        if let Ok(d) = app.path().document_dir() { dirs.push(d.join("SignalFlow")); }
+        let mut dirs: Vec<PathBuf> = vec![PathBuf::from("/storage/emulated/0/Download/FlowPatch")];
+        if let Ok(d) = app.path().document_dir() { dirs.push(d.join("FlowPatch")); }
         if let Ok(d) = app.path().app_data_dir() { dirs.push(d.join("exports")); }
         let mut last = String::from("no writable folder");
         for d in dirs {
@@ -227,5 +227,5 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, sim_signal, device_setting, device_action, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, meters, meter_stream, export_diagnostics, save_text, platform])
         .run(tauri::generate_context!())
-        .expect("error while running SignalFlow");
+        .expect("error while running FlowPatch");
 }

@@ -1008,8 +1008,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "signalflow"
-version = "0.14.0"
+name = "flowpatch"
+version = "0.14.1"
 dependencies = [
  "if-addrs",
  "network-interface",

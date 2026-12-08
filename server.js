@@ -1,5 +1,5 @@
 'use strict';
-// SignalFlow - object & wire Dante routing controller.
+// FlowPatch - object & wire Dante routing controller.
 // Usage: node server.js [--sim] [--no-dante] [--iface=<ip|name>] [--port=8740]
 
 const http = require('http');
@@ -18,10 +18,10 @@ const PORT = Number(opt('port', process.env.PORT || 8740));
 const HOST = opt('host', '127.0.0.1');
 const PUBLIC = path.join(__dirname, 'public');
 const READ_ONLY = flag('read-only');
-// Extra host names the UI may be reached under (see allowedHost), e.g. --allow-host=signalflow.example.com
+// Extra host names the UI may be reached under (see allowedHost), e.g. --allow-host=flowpatch.example.com
 const ALLOWED_HOSTS = opt('allow-host', '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
 const { checkDeviceName, checkChannelName } = require('./lib/dante-protocol');
-const writable = () => { if (READ_ONLY) throw new Error('Read-only mode is on: SignalFlow will not change the network.'); };
+const writable = () => { if (READ_ONLY) throw new Error('Read-only mode is on: FlowPatch will not change the network.'); };
 
 // ---------- event log ----------
 const logBuf = [];
@@ -173,7 +173,7 @@ const server = http.createServer((req, res) => {
 function handle(req, res) {
   if (!allowedHost(req)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
-    return res.end(`SignalFlow refuses requests for the host name "${req.headers.host}". If that is how you reach this computer, start SignalFlow with --allow-host=<name>.`);
+    return res.end(`FlowPatch refuses requests for the host name "${req.headers.host}". If that is how you reach this computer, start FlowPatch with --allow-host=<name>.`);
   }
   const url = new URL(req.url, 'http://x');
   // Level meters, pushed about 25 times a second while a client has meters on (only when they changed)
@@ -201,7 +201,7 @@ function handle(req, res) {
   if (handler) {
     if (req.method !== 'GET' && !sameSite(req)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: 'Refused: commands are only accepted from SignalFlow itself' }));
+      return res.end(JSON.stringify({ error: 'Refused: commands are only accepted from FlowPatch itself' }));
     }
     const chunks = []; let size = 0;
     req.on('data', (c) => { chunks.push(c); size += c.length; if (size > 5e6) req.destroy(); });
@@ -228,6 +228,6 @@ function handle(req, res) {
 }
 
 server.listen(PORT, HOST, () => {
-  log('info', `SignalFlow running at http://${HOST}:${PORT}  (drivers: ${drivers.map((d) => d.id).join(', ')})`);
+  log('info', `FlowPatch running at http://${HOST}:${PORT}  (drivers: ${drivers.map((d) => d.id).join(', ')})`);
 });
 process.on('SIGINT', () => { drivers.forEach((d) => d.stop()); process.exit(0); });

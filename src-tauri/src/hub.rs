@@ -31,7 +31,7 @@ impl Default for Settings {
     fn default() -> Self { Self { dante: true, simulator: false, iface: None, read_only: true } }
 }
 
-const READ_ONLY: &str = "Read-only mode is on: SignalFlow will not change the network. Turn it off in Network settings.";
+const READ_ONLY: &str = "Read-only mode is on: FlowPatch will not change the network. Turn it off in Network settings.";
 
 pub struct Hub {
     drivers: Vec<Arc<dyn Driver>>,

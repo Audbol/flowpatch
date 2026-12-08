@@ -1,5 +1,5 @@
 'use strict';
-// Builds dist/signalflow-demo.html: the whole UI + the device simulator in ONE file, no server needed.
+// Builds dist/flowpatch-demo.html: the whole UI + the device simulator in ONE file, no server needed.
 // The fake backend answers the same /api/* calls the real server does, so the UI code is unchanged.
 const fs = require('fs');
 const path = require('path');
@@ -76,7 +76,7 @@ ${cjs('sim-driver', rd('lib/sim-driver.js'))}
     try { const out = await h(opt.body ? JSON.parse(opt.body) : {}); return new Response(JSON.stringify(out), { status: 200 }); }
     catch (e) { return new Response(JSON.stringify({ error: e.message }), { status: 400 }); }
   };
-  window.SignalFlowMeters = { subscribe(cb) { const t = setInterval(() => cb(sim.meters()), 40); return () => clearInterval(t); } };
+  window.FlowPatchMeters = { subscribe(cb) { const t = setInterval(() => cb(sim.meters()), 40); return () => clearInterval(t); } };
   window.EventSource = class {
     constructor() {
       this._h = {}; this._f = (ev, data) => (this._h[ev] || []).forEach((f) => f({ data: JSON.stringify(data) }));
@@ -91,13 +91,13 @@ ${cjs('sim-driver', rd('lib/sim-driver.js'))}
 
 let html = rd('public/index.html');
 html = html.replace('<link rel="stylesheet" href="style.css">', `<style>\n${rd('public/style.css')}\n</style>`);
-html = html.replace('<title>SignalFlow — Dante routing designer</title>',
-  '<title>SignalFlow — Dante routing designer</title>\n<meta name="claude:search" content="A browser demo of an object-and-wire audio network routing designer. Devices appear as blocks with input and output nodes; you drag wires between channels, switch to a routing matrix grid, or edit an offline design and send it to the simulated network. Similar to DSP design software canvases and Dante routing grids.">');
+html = html.replace('<title>FlowPatch — Dante routing designer</title>',
+  '<title>FlowPatch — Dante routing designer</title>\n<meta name="claude:search" content="A browser demo of an object-and-wire audio network routing designer. Devices appear as blocks with input and output nodes; you drag wires between channels, switch to a routing matrix grid, or edit an offline design and send it to the simulated network. Similar to DSP design software canvases and Dante routing grids.">');
 html = html.replace('<span class="conn" id="conn">', '<span class="conn demo-flag" title="Simulated devices only - run the local version to control a real network">DEMO</span><span class="conn" id="conn">');
 html = html.replace(/<script src="tauri-bridge\.js"><\/script>\s*/, '');
 html = html.replace('<script type="module" src="app.js"></script>', () => `<script>\nconst __M = {};\n${backend}\n</script>\n<script>\n{\n${ui}\n}\n</script>`);
 html = html.replace('</style>', '.demo-flag{background:#7b5cc4;color:#fff;font-weight:700}\n</style>');
 
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
-fs.writeFileSync(path.join(root, 'dist', 'signalflow-demo.html'), html);
-console.log('wrote dist/signalflow-demo.html', (html.length / 1024).toFixed(0) + ' KB');
+fs.writeFileSync(path.join(root, 'dist', 'flowpatch-demo.html'), html);
+console.log('wrote dist/flowpatch-demo.html', (html.length / 1024).toFixed(0) + ' KB');

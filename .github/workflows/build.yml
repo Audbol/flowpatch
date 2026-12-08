@@ -79,7 +79,7 @@ jobs:
             -exec cp {} out/ \;
           # macOS: also ship the .app zipped (handy when the .dmg is blocked)
           for app in src-tauri/target/*/release/bundle/macos/*.app; do
-            [ -d "$app" ] && (cd "$(dirname "$app")" && zip -qry "$GITHUB_WORKSPACE/out/SignalFlow_macos_universal.app.zip" "$(basename "$app")")
+            [ -d "$app" ] && (cd "$(dirname "$app")" && zip -qry "$GITHUB_WORKSPACE/out/FlowPatch_macos_universal.app.zip" "$(basename "$app")")
           done
           ls -la out
       - uses: actions/upload-artifact@v7
@@ -130,7 +130,7 @@ jobs:
         run: |
           mkdir -p out
           find src-tauri/gen/android -name '*.apk' -path '*outputs*' -exec cp {} out/ \;
-          for f in out/*.apk; do mv "$f" "out/SignalFlow_android_$(basename "$f")"; done
+          for f in out/*.apk; do mv "$f" "out/FlowPatch_android_$(basename "$f")"; done
           ls -la out
       - uses: actions/upload-artifact@v7
         with:

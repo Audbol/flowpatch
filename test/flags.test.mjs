@@ -12,7 +12,7 @@ let n = 0;
 const t = async (name, fn) => { await fn(); n++; console.log('ok -', name); };
 const ch = (num, name) => ({ num, name });
 function reset() {
-  st.loadDesign({ format: 'signalflow-design', pages: [{ id: 'p', name: 'P', objects: [], view: { x: 0, y: 0, k: 1 } }], routes: {},
+  st.loadDesign({ format: 'flowpatch-design', pages: [{ id: 'p', name: 'P', objects: [], view: { x: 0, y: 0, k: 1 } }], routes: {},
     cache: { MIC: { model: 'm', tx: [ch(1, 'Vox'), ch(2, 'Gtr')], rx: [] }, AMP: { model: 'a', tx: [], rx: [ch(1, 'In 1'), ch(2, 'In 2'), ch(3, 'In 3')] } } });
   S.mode = 'offline';
 }

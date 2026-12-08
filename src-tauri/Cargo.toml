@@ -1,12 +1,12 @@
 [package]
-name = "signalflow"
-version = "0.14.0"
+name = "flowpatch"
+version = "0.14.1"
 description = "Object-and-wire Dante routing controller"
 edition = "2021"
 
 [lib]
 # Android loads the app as a shared library; desktop links the same code into the binary.
-name = "signalflow_lib"
+name = "flowpatch_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

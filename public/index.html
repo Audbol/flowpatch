@@ -2,24 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>SignalFlow — Dante routing designer</title>
+<title>FlowPatch — Dante routing designer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <link rel="stylesheet" href="style.css">
-<script>/* settings saved under the app's old names (FlowPatch, before that Patchbay) carry over once */
+<script>/* settings saved under other names carry over once: 0.14.0 was released as SignalFlow (its settings are the
+   newest, so they replace these and are then removed), and the app was called Patchbay up to 0.5.2 */
 (function () { try { var ks = []; for (var i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i));
-  ks.forEach(function (k) {
-    var m = /^(flowpatch|patchbay)\.(.+)$/.exec(k); if (!m || localStorage.getItem('signalflow.' + m[2]) !== null) return;
-    if (m[1] === 'patchbay' && localStorage.getItem('flowpatch.' + m[2]) !== null) return; // the newer FlowPatch copy wins
-    localStorage.setItem('signalflow.' + m[2], localStorage.getItem(k)); }); } catch (e) {} })();
+  ks.forEach(function (k) { if (k.indexOf('signalflow.') === 0) { localStorage.setItem('flowpatch.' + k.slice(11), localStorage.getItem(k)); localStorage.removeItem(k); } });
+  ks.forEach(function (k) { if (k.indexOf('patchbay.') === 0 && localStorage.getItem('flowpatch.' + k.slice(9)) === null) localStorage.setItem('flowpatch.' + k.slice(9), localStorage.getItem(k)); }); } catch (e) {} })();
 /* theme before first paint: no light flash in dark mode */
-(function () { var t = localStorage.getItem('signalflow.theme') || 'auto';
+(function () { var t = localStorage.getItem('flowpatch.theme') || 'auto';
   document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'; })();
 </script>
 </head>
 <body>
 <header class="toolbar">
   <button class="narrow-only" id="tg-left" title="Devices, snapshots and annotations">☰</button>
-  <div class="brand"><svg viewBox="0 0 24 24" width="20" height="20"><rect x="2" y="5" width="7" height="14" rx="1.5"/><rect x="15" y="5" width="7" height="14" rx="1.5"/><path d="M9 9h2.5c1.5 0 1.5 6 3 6H15M9 15h2.5c1.5 0 1.5-6 3-6H15" fill="none"/></svg>SignalFlow</div>
+  <div class="brand"><svg viewBox="0 0 24 24" width="20" height="20"><rect x="2" y="5" width="7" height="14" rx="1.5"/><rect x="15" y="5" width="7" height="14" rx="1.5"/><path d="M9 9h2.5c1.5 0 1.5 6 3 6H15M9 15h2.5c1.5 0 1.5-6 3-6H15" fill="none"/></svg>FlowPatch</div>
   <div class="tb-group">
     <button data-cmd="new" title="New design">New</button>
     <button data-cmd="open" title="Open design (Ctrl+O)">Open…</button>
@@ -52,7 +51,7 @@
   </div>
   <button data-cmd="refresh" title="Re-scan the network">⟳ Scan</button>
   <button data-cmd="settings" class="native-only" title="Network interface, Dante and simulator settings">⚙ Network</button>
-  <span class="conn ro" id="ro-badge" hidden title="Read-only mode: SignalFlow will not change routing or names. Change it in Network settings.">READ-ONLY</span>
+  <span class="conn ro" id="ro-badge" hidden title="Read-only mode: FlowPatch will not change routing or names. Change it in Network settings.">READ-ONLY</span>
   <button class="conn clock muted" id="clock-chip" title="Dante clock leader">Clock: —</button>
   <span class="conn" id="conn">connecting…</span>
   <button class="narrow-only" id="tg-right" title="Properties">ⓘ</button>

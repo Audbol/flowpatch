@@ -8,11 +8,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 let propsDevice = null;
 // ---------- boot ----------
-try { const saved = JSON.parse(localStorage.getItem('signalflow.design')); if (saved) loadDesign(saved); } catch (_) {}
-S.mode = localStorage.getItem('signalflow.mode') || 'live';
+try { const saved = JSON.parse(localStorage.getItem('flowpatch.design')); if (saved) loadDesign(saved); } catch (_) {}
+S.mode = localStorage.getItem('flowpatch.mode') || 'live';
 // Basic / Advanced view (per computer, not saved in the design): Basic hides the advanced controls only;
 // locks, flags, settings and snapshots made in Advanced still apply.
-let uiMode = localStorage.getItem('signalflow.ui') === 'advanced' ? 'advanced' : 'basic'; // Basic unless this computer chose Advanced
+let uiMode = localStorage.getItem('flowpatch.ui') === 'advanced' ? 'advanced' : 'basic'; // Basic unless this computer chose Advanced
 const adv = () => uiMode === 'advanced';
 document.body.classList.toggle('basic', !adv());
 window.addEventListener('unhandledrejection', (e) => { if (e.reason instanceof Error) toast(e.reason.message, 'error'); });
@@ -90,7 +90,7 @@ $('#mode-seg').addEventListener('click', (e) => { const b = e.target.closest('[d
 $('#ui-seg').addEventListener('click', (e) => { const b = e.target.closest('[data-ui]'); if (b && b.dataset.ui !== uiMode) setUi(b.dataset.ui); });
 function setUi(m) {
   uiMode = m === 'basic' ? 'basic' : 'advanced';
-  localStorage.setItem('signalflow.ui', uiMode);
+  localStorage.setItem('flowpatch.ui', uiMode);
   document.body.classList.toggle('basic', !adv());
   hideMenu(); renderChrome(); renderProps(true);
   toast(adv() ? 'Advanced view: every control is shown' : 'Basic view: advanced controls are hidden. Locks, flags and settings made in Advanced still apply.');
@@ -152,7 +152,7 @@ function setMode(m, silent) {
     const diff = computeDiff();
     if (diff.length && !confirm(`Your offline design has ${diff.length} routing change(s) that are not on the network.\n\nGoing live discards them and shows the network as it is. Use "Send to network" first to keep them.\n\nGo live anyway?`)) return;
   }
-  S.mode = m; localStorage.setItem('signalflow.mode', m);
+  S.mode = m; localStorage.setItem('flowpatch.mode', m);
   if (m === 'live') syncDesignFromNetwork();
   document.body.classList.toggle('offline', m === 'offline');
   changed();
@@ -191,7 +191,7 @@ function renderChrome() {
   $('#empty-hint').hidden = !(S.view === 'canvas' && !S.design.objects.length);
   const sel = S.sel.objects.size ? `${S.sel.objects.size} object(s) selected` : S.sel.pins.length ? `${S.sel.pins.length} node(s) selected — drag one to wire them all` : S.sel.wire ? '1 wire selected' : '';
   $('#status-sel').textContent = sel;
-  document.title = `${S.design.name} — SignalFlow`;
+  document.title = `${S.design.name} — FlowPatch`;
 }
 
 // ---------- clock badges ----------
@@ -210,7 +210,7 @@ function renderClockChip() {
   const el = $('#clock-chip'); if (!el) return;
   const s = clockSummary();
   let text, cls = '', title;
-  if (!s.listening) { text = 'Clock: not monitored'; cls = 'muted'; title = 'SignalFlow could not listen for clock (PTP) messages. See the event log.'; }
+  if (!s.listening) { text = 'Clock: not monitored'; cls = 'muted'; title = 'FlowPatch could not listen for clock (PTP) messages. See the event log.'; }
   else if (s.split) { text = `⚠ ${s.split.length} clock leaders`; cls = 'bad'; title = `More than one device is acting as Dante clock leader: ${s.split.map(leaderName).join(', ')}.\nThis usually means the network is split (different VLANs/switches) or a device is isolated, and audio between them will not stay in sync.`; }
   else if (s.primary) { text = `Clock leader: ${leaderName(s.primary)}${s.primary.info.preferred ? ' ★' : ''}`; cls = 'ok'; title = `${clockTitle(s.primary.info)}\nClock ID ${s.primary.info.clockId}  ·  ${s.primary.ip}\nClick to show this device.`; }
   else if (s.onlineDante) { text = 'Clock: no leader heard'; cls = 'warn'; title = 'No Dante clock leader has been heard on the network yet. If this persists, check that this PC is on the same network/VLAN as the devices.'; }
@@ -231,7 +231,7 @@ function showClockDialog() {
     .sort((a, b) => (a.c?.role === 'leader' ? 0 : a.c ? 1 : 2) - (b.c?.role === 'leader' ? 0 : b.c ? 1 : 2) || a.d.name.localeCompare(b.d.name));
   const extra = s.leaders.filter((l) => !l.device);
   modal(`<h3>Clock status</h3>
-    ${!s.listening ? '<p class="warn">SignalFlow could not listen for clock (PTP) messages, so roles below may be missing. See the event log.</p>' : ''}
+    ${!s.listening ? '<p class="warn">FlowPatch could not listen for clock (PTP) messages, so roles below may be missing. See the event log.</p>' : ''}
     ${s.split ? `<p class="warn">More than one Dante clock leader: ${s.split.map((l) => esc(leaderName(l))).join(', ')}. Devices following different leaders will drift apart. Check cabling, VLANs and switch settings.</p>` : ''}
     <div class="difftab"><table class="clocktab"><tr><th>Device</th><th>Role</th><th>Preferred Leader</th><th>Clock ID</th><th>PTP</th><th></th></tr>
     ${rows.map(({ d, c }) => `<tr><td>${esc(d.name)}</td><td>${c ? (c.role === 'leader' ? '<b>Leader</b>' : 'Follower') : '<span class="muted">not heard</span>'}</td><td>${prefText(d, c)}</td><td class="muted">${esc(c?.clockId || '')}</td><td class="muted">${c ? (c.ptpVersion === 1 ? 'v1 (Dante)' : `v2 (AES67) d${esc(c.domain)}`) : ''}</td>
@@ -263,7 +263,7 @@ function chooseLeader(name) {
   modal(`<h3>Make ${esc(name)} the clock leader?</h3>
     <p>Sets <b>Preferred Leader</b> on ${esc(name)}${others.length ? ` and clears it on ${others.map(esc).join(', ')}` : ''}. Every device then re-synchronises to the new leader: <b>expect a short audio dropout</b>.</p>
     ${S.net.devices.some((x) => x.online && x.preferredLeader == null) ? '<p class="muted">Some devices did not report their Preferred Leader setting. If one of them has it set, the election may still pick it.</p>' : ''}
-    ${dante ? '<p class="warn">Experimental on real hardware: this clock-settings command follows the open-source netaudio project and has not been verified on your devices yet. SignalFlow reads the setting back to confirm it.</p>' : ''}`,
+    ${dante ? '<p class="warn">Experimental on real hardware: this clock-settings command follows the open-source netaudio project and has not been verified on your devices yet. FlowPatch reads the setting back to confirm it.</p>' : ''}`,
   'Make leader', async () => {
     const r = await setPreferred(name, true, true);
     if (!r) return;
@@ -274,7 +274,7 @@ function chooseLeader(name) {
 
 // ---------- device settings: sample rate, encoding, latency, identify, reboot ----------
 // On real Dante devices these follow the open-source netaudio project and are experimental until verified;
-// SignalFlow reads sample rate, encoding and latency back from the device's announcement after a change.
+// FlowPatch reads sample rate, encoding and latency back from the device's announcement after a change.
 const SAMPLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000], ENCODINGS = [16, 24, 32], LATENCIES = [0.15, 0.25, 0.5, 1, 2, 5];
 const settable = (d) => !!d && d.present !== false && d.online && (d.driver === 'dante' || d.driver === 'sim');
 const EXPERIMENTAL = '<p class="warn">Experimental on real hardware: this command follows the open-source netaudio project and has not been verified on your devices yet.</p>';
@@ -308,7 +308,7 @@ function confirmSetting(name, setting, value) {
   }[setting];
   modal(`<h3>Change the ${label} of ${esc(name)} to ${shown}?</h3><p>${effect}</p>
     ${off.length ? `<p class="warn">Connected to devices at another sample rate: ${off.map((p) => `${esc(p.name)} (${p.sampleRate / 1000} kHz)`).join(', ')}.</p>` : ''}
-    ${d.driver === 'dante' ? `${EXPERIMENTAL}<p class="muted">SignalFlow then waits a few seconds for ${esc(name)} to announce the new value.</p>` : ''}`,
+    ${d.driver === 'dante' ? `${EXPERIMENTAL}<p class="muted">FlowPatch then waits a few seconds for ${esc(name)} to announce the new value.</p>` : ''}`,
   'Change', async () => {
     if (d.driver === 'dante') toast(`Changing the ${label} of ${name}…`);
     try {
@@ -499,7 +499,7 @@ $('#props').addEventListener('input', (e) => {
   const v = t.type === 'number' ? Number(t.value) : t.value;
   // a canvas label belongs to the device: both halves of a split device carry it
   for (const x of o.type === 'device' && t.dataset.prop === 'label' ? S.design.objects.filter((x) => x.type === 'device' && x.device === o.device) : [o]) x[t.dataset.prop] = v;
-  render(); renderChrome(); localStorage.setItem('signalflow.design', JSON.stringify(S.design));
+  render(); renderChrome(); localStorage.setItem('flowpatch.design', JSON.stringify(S.design));
 });
 $('#props').addEventListener('click', (e) => {
   const b = e.target.closest('[data-pcmd]'); if (!b) return;
@@ -765,8 +765,8 @@ const pageFileName = () => `${S.design.name} - ${S.design.pages[S.design.page].n
 async function exportSVG() {
   if (S.view !== 'canvas') setView('canvas');
   const svgText = pageSVG();
-  if (window.SignalFlowNative?.saveText) {
-    try { const p = await window.SignalFlowNative.saveText(svgText, pageFileName(), 'svg', 'SVG image'); if (p) toast(`Exported ${p}`); }
+  if (window.FlowPatchNative?.saveText) {
+    try { const p = await window.FlowPatchNative.saveText(svgText, pageFileName(), 'svg', 'SVG image'); if (p) toast(`Exported ${p}`); }
     catch (err) { toast(String(err), 'error'); }
     return;
   }
@@ -924,14 +924,14 @@ function signalDialog(dev, nums) {
 const THEMES = ['auto', 'light', 'dark'];
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
-  const t = localStorage.getItem('signalflow.theme') || 'auto';
+  const t = localStorage.getItem('flowpatch.theme') || 'auto';
   document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && darkMq.matches) ? 'dark' : 'light';
   const b = $('#theme-toggle');
   if (b) { b.textContent = { auto: '◐ Auto', light: '☀ Light', dark: '☾ Dark' }[t]; b.title = `Theme: ${t === 'auto' ? 'follows the system setting' : t}. Click to change.`; }
 }
 $('#theme-toggle').addEventListener('click', () => {
-  const t = localStorage.getItem('signalflow.theme') || 'auto';
-  localStorage.setItem('signalflow.theme', THEMES[(THEMES.indexOf(t) + 1) % 3]);
+  const t = localStorage.getItem('flowpatch.theme') || 'auto';
+  localStorage.setItem('flowpatch.theme', THEMES[(THEMES.indexOf(t) + 1) % 3]);
   applyTheme(); render();
 });
 darkMq.addEventListener?.('change', () => { applyTheme(); render(); });
@@ -944,13 +944,13 @@ applyTheme();
 // an event stream from the Node server, or the in-page simulator in the demo.
 let meterUnsub = null;
 function subscribeMeters(cb) {
-  if (window.SignalFlowMeters) return window.SignalFlowMeters.subscribe(cb);
+  if (window.FlowPatchMeters) return window.FlowPatchMeters.subscribe(cb);
   const es = new EventSource('/api/meters/stream');
   es.addEventListener('meters', (e) => cb(JSON.parse(e.data)));
   return () => es.close();
 }
 function setMeterMode(on) {
-  S.meters = on; localStorage.setItem('signalflow.meters', on ? '1' : '0');
+  S.meters = on; localStorage.setItem('flowpatch.meters', on ? '1' : '0');
   const b = $('#meter-toggle'); b.classList.toggle('active', on);
   b.title = on ? 'Level meters are on. Shown for simulated devices and for Dante devices that broadcast signal presence. Click to hide.' : 'Show level meters on every channel';
   if (meterUnsub) { meterUnsub(); meterUnsub = null; }
@@ -958,11 +958,11 @@ function setMeterMode(on) {
   if (on) meterUnsub = subscribeMeters(setMeters); else setMeters({});
 }
 $('#meter-toggle').addEventListener('click', () => setMeterMode(!S.meters));
-setMeterMode(localStorage.getItem('signalflow.meters') === '1');
+setMeterMode(localStorage.getItem('flowpatch.meters') === '1');
 
-S.confirm = localStorage.getItem('signalflow.confirm') === '1';
+S.confirm = localStorage.getItem('flowpatch.confirm') === '1';
 function setConfirm(on) {
-  S.confirm = on; localStorage.setItem('signalflow.confirm', on ? '1' : '0');
+  S.confirm = on; localStorage.setItem('flowpatch.confirm', on ? '1' : '0');
   toast(on ? 'Confirmation mode on: live routing changes are shown for approval first' : 'Confirmation mode off');
   renderChrome();
 }
@@ -1215,22 +1215,22 @@ function showSendDialog() {
 // ---------- files ----------
 async function saveFile() {
   const fname = S.design.name.replace(/[^\w\- ]+/g, '_') || 'design';
-  if (window.SignalFlowNative) {
-    try { const p = await window.SignalFlowNative.save(JSON.stringify(S.design, null, 2), fname); if (p) toast(`Saved ${p}`); }
+  if (window.FlowPatchNative) {
+    try { const p = await window.FlowPatchNative.save(JSON.stringify(S.design, null, 2), fname); if (p) toast(`Saved ${p}`); }
     catch (err) { toast(String(err), 'error'); }
     return;
   }
   const blob = new Blob([JSON.stringify(S.design, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${S.design.name.replace(/[^\w\- ]+/g, '_') || 'design'}.sfd.json`;
+  a.download = `${S.design.name.replace(/[^\w\- ]+/g, '_') || 'design'}.fpd.json`;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast('Design saved');
 }
 async function openDesign() {
   // Browser, and Android (no native open dialog): the web file picker.
-  if (!window.SignalFlowNative || window.SignalFlowNative.mobile) { $('#file-input').click(); return; }
-  try { const t = await window.SignalFlowNative.open(); if (t) loadDesignText(t); }
+  if (!window.FlowPatchNative || window.FlowPatchNative.mobile) { $('#file-input').click(); return; }
+  try { const t = await window.FlowPatchNative.open(); if (t) loadDesignText(t); }
   catch (err) { toast(String(err), 'error'); }
 }
 function openFile(e) {
@@ -1245,7 +1245,7 @@ function loadDesignText(t) {
       propsDevice = null;
       if (S.mode === 'live') {
         // Opening a design while live would silently overwrite the network — switch to offline so the user can review & Send.
-        S.mode = 'offline'; localStorage.setItem('signalflow.mode', 'offline'); document.body.classList.add('offline');
+        S.mode = 'offline'; localStorage.setItem('flowpatch.mode', 'offline'); document.body.classList.add('offline');
         toast('Opened in Offline mode — review, then "Send to network" to apply');
       }
       changed(); setTimeout(zoomToFit, 0);
@@ -1255,8 +1255,8 @@ function loadDesignText(t) {
 
 // ---------- desktop: network settings ----------
 async function showSettings() {
-  if (!window.SignalFlowNative) return;
-  const s = await window.SignalFlowNative.getSettings();
+  if (!window.FlowPatchNative) return;
+  const s = await window.FlowPatchNative.getSettings();
   const ifs = S.net.interfaces || [];
   modal(`<h3>Network settings</h3>
     <label><input type="checkbox" id="set-dante" ${s.dante ? 'checked' : ''} style="display:inline;width:auto"> Discover and control Dante devices</label>
@@ -1264,19 +1264,19 @@ async function showSettings() {
       <select id="set-iface"><option value="">All interfaces</option>${ifs.map((i) => `<option value="${esc(i.address)}" ${s.iface === i.address || s.iface === i.ifname ? 'selected' : ''}>${esc(i.ifname)} — ${esc(i.address)}</option>`).join('')}</select></label>
     <label><input type="checkbox" id="set-sim" ${s.simulator ? 'checked' : ''} style="display:inline;width:auto"> Add simulated demo devices</label>
     <label><input type="checkbox" id="set-ro" ${s.readOnly ? 'checked' : ''} style="display:inline;width:auto"> Read-only mode: watch the network but never change routing or names</label>
-    <p class="muted">SignalFlow restarts to apply these settings. Your design is kept.</p>
+    <p class="muted">FlowPatch restarts to apply these settings. Your design is kept.</p>
     <h4>Troubleshooting</h4>
     <p class="muted">Saves a file with the device list, event log and the last few thousand control packets and discovery records. Send it along when something doesn't work on a real network.</p>
     <button class="wide" id="set-diag">Export diagnostics…</button>`,
   'Save & restart', () => {
-    const apply = () => window.SignalFlowNative.setSettings({ dante: $('#set-dante').checked, simulator: $('#set-sim').checked, iface: $('#set-iface').value || null, readOnly: $('#set-ro').checked })
+    const apply = () => window.FlowPatchNative.setSettings({ dante: $('#set-dante').checked, simulator: $('#set-sim').checked, iface: $('#set-iface').value || null, readOnly: $('#set-ro').checked })
       .catch((err) => toast(String(err), 'error'));
     // A mobile app cannot restart itself: it closes, and the user opens it again.
-    if (window.SignalFlowNative.mobile) setTimeout(() => modal('<h3>Settings saved</h3><p>SignalFlow will now close. Open it again to use the new settings.</p>', 'Close SignalFlow', apply), 0);
+    if (window.FlowPatchNative.mobile) setTimeout(() => modal('<h3>Settings saved</h3><p>FlowPatch will now close. Open it again to use the new settings.</p>', 'Close FlowPatch', apply), 0);
     else apply();
   });
   $('#set-diag').addEventListener('click', async () => {
-    try { const p = await window.SignalFlowNative.exportDiagnostics(S.design); if (p) toast(`Diagnostics saved to ${p}`); }
+    try { const p = await window.FlowPatchNative.exportDiagnostics(S.design); if (p) toast(`Diagnostics saved to ${p}`); }
     catch (err) { toast(String(err), 'error'); }
   });
 }
