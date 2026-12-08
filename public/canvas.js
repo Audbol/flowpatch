@@ -1024,13 +1024,13 @@ export function copySelection() {
   const objs = S.design.objects.filter((o) => S.sel.objects.has(o.id));
   if (!objs.length) return 0;
   clip = JSON.parse(JSON.stringify(objs));
-  try { localStorage.setItem('flowpatch.clipboard', JSON.stringify(clip)); } catch (_) {}
+  try { localStorage.setItem('signalflow.clipboard', JSON.stringify(clip)); } catch (_) {}
   return objs.length;
 }
 export function pasteClipboard(offset = 30) {
   closeFocus();
   let items = clip;
-  if (!items) { try { items = JSON.parse(localStorage.getItem('flowpatch.clipboard') || 'null'); } catch (_) {} }
+  if (!items) { try { items = JSON.parse(localStorage.getItem('signalflow.clipboard') || 'null'); } catch (_) {} }
   if (!items || !items.length) return { pasted: 0, skipped: 0 };
   // A device can appear only once per page (or once as each half, when split); devices already here are skipped.
   const taken = (o) => S.design.objects.some((x) => x.type === 'device' && x.device === o.device && (!o.part || !x.part || x.part === o.part));

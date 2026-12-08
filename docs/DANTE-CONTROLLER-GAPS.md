@@ -1,23 +1,23 @@
-# What Dante Controller does that FlowPatch doesn't (yet)
+# What Dante Controller does that SignalFlow doesn't (yet)
 
-Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 4.18.x release notes, December 2026. "Partly" means FlowPatch has a smaller version of the feature.
+Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 4.18.x release notes, December 2026. "Partly" means SignalFlow has a smaller version of the feature.
 
 ## Device settings
 
-| Dante Controller | FlowPatch today |
+| Dante Controller | SignalFlow today |
 |---|---|
 | Change **sample rate**, **pull-up/down**, **preferred encoding** (PCM 16/24/32) and **device latency** | Partly (0.7.0): sample rate, encoding and latency can be changed (experimental); pull-up is not shown |
 | **Reboot**, **Factory Reset**, **Clear Config** (optionally keeping IP settings) | Partly (0.7.0): Reboot (experimental) |
 | **Identify** (flash the device's LEDs) | Has it (0.7.0, experimental) |
 | **Enable Sync To External** (word clock) and **Unicast Delay Requests** | — (only Preferred Leader can be set, experimental) |
 | **Network Config:** Redundant or Switched mode, manufacturer switch/VLAN settings, static IP / netmask / DNS / gateway per port | — |
-| **Dante device lock** with a 4-digit PIN (the device itself refuses changes) | Partly: FlowPatch device and wire locks protect only against changes made in FlowPatch |
+| **Dante device lock** with a 4-digit PIN (the device itself refuses changes) | Partly: SignalFlow device and wire locks protect only against changes made in SignalFlow |
 | **Web Config** button (opens the device's own web page) | — |
 | Manufacturer plug-in tabs (Dante AV video settings, HA Remote, Avid config, …) | — |
 
 ## Monitoring
 
-| Dante Controller | FlowPatch today |
+| Dante Controller | SignalFlow today |
 |---|---|
 | **Clock Status:** sync and mute state, clock source, PTPv1/v2 state per interface, PTPv2 domain and priorities, frequency offset (ppm) | Partly: leader/follower roles, Preferred Leader, clock ID, stratum, split-leader warning |
 | **Clock Status Monitor:** log of sync lost/regained and mute events (save as XML), per-device frequency-offset history | — |
@@ -32,7 +32,7 @@ Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 
 
 ## Routing
 
-| Dante Controller | FlowPatch today |
+| Dante Controller | SignalFlow today |
 |---|---|
 | **Presets:** XML files holding device names, channel names, sample rate, pull-up, encoding, latency, clock settings, IP settings, Tx flows and subscriptions; **partial apply**; devices matched by role (same device, same name, then same model) or by hand; an issues list before applying | Partly: **routing snapshots** and **design files** hold subscriptions, cached channel names and the layout. They don't hold or apply device settings, and there is no model-based role mapping |
 | **Copy and paste** subscriptions and channel names between devices, or out to a spreadsheet | Partly: "Wire 1:1 from…" and multi-node wiring |
@@ -44,7 +44,7 @@ Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 
 
 ## AES67 and SMPTE ST 2110-30
 
-| Dante Controller | FlowPatch today |
+| Dante Controller | SignalFlow today |
 |---|---|
 | **RTP Config:** AES67 or ST 2110-30 mode (profiles), AES67 multicast prefix, flow format, RTP latency, payload type, multicast address range | — (AES67 PTPv2 clock roles are shown, nothing is configured) |
 | **Clock Config** for RTP devices: AES67 auto/manual, PTPv1 on/off, PTP follower-only, PTPv2 DSCP, domain, priorities, intervals | — |
@@ -52,7 +52,7 @@ Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 
 
 ## Other Audinate tools Dante Controller works with
 
-| Dante Controller | FlowPatch today |
+| Dante Controller | SignalFlow today |
 |---|---|
 | **Dante Domain Manager / Dante Director:** log in, choose a domain, connect devices; routing across subnets through domains | — (local subnet only, found by mDNS) |
 | **Dante Updater** (bundled app) and an "update available" badge | — |
@@ -61,7 +61,7 @@ Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 
 
 ## Interface
 
-| Dante Controller | FlowPatch today |
+| Dante Controller | SignalFlow today |
 |---|---|
 | 8 interface languages | English only |
 | Several Device View windows open at once | One Properties panel |
@@ -71,6 +71,6 @@ Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 
 
 Identify, sample rate, encoding, latency and reboot were added in 0.7.0 (experimental until tried on hardware). Next with the most day-to-day value: **clock sync/mute status**, **pull-up/down** and **greying out cross-points that can't route** because of a sample-rate or encoding mismatch. Network settings (IP, redundancy), multicast flow creation, AES67/2110 configuration and DDM are larger pieces of work.
 
-## What FlowPatch has that Dante Controller doesn't
+## What SignalFlow has that Dante Controller doesn't
 
 Canvas design with pages, annotations and colours; offline design with a reviewed **Send to network**; confirmation mode; app-level device and **wire locks**; routing snapshots with a review before recall; undo/redo of routing; animated level meters; read-only mode; SVG export and printing; a headless Raspberry Pi mode served to any browser; Android; a built-in device simulator with test signals.

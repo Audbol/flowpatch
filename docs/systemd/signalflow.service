@@ -1,15 +1,15 @@
-# Run FlowPatch headless on a Raspberry Pi (or any Linux box) and use it from a browser.
-# Install:  sudo cp docs/systemd/flowpatch.service /etc/systemd/system/
-#           sudo systemctl daemon-reload && sudo systemctl enable --now flowpatch
+# Run SignalFlow headless on a Raspberry Pi (or any Linux box) and use it from a browser.
+# Install:  sudo cp docs/systemd/signalflow.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now signalflow
 # Then open http://<pi-address>:8740 from a computer or tablet on the same network.
 [Unit]
-Description=FlowPatch Dante routing controller (headless)
+Description=SignalFlow Dante routing controller (headless)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=pi
-WorkingDirectory=/home/pi/flowpatch
+WorkingDirectory=/home/pi/signalflow
 # --host=0.0.0.0 makes the UI reachable from other machines. There is no login:
 # only do this on a trusted control network. Add --read-only to watch without changing anything.
 ExecStart=/usr/bin/node server.js --host=0.0.0.0 --port=8740

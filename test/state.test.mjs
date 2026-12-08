@@ -34,7 +34,7 @@ function syncLive() {
   }
 }
 function reset(mode) {
-  st.loadDesign({ format: 'flowpatch-design', pages: [{ id: 'p', name: 'P', objects: [{ id: 'm', type: 'device', device: 'MIC', x: 0, y: 0 }, { id: 'a', type: 'device', device: 'AMP', x: 400, y: 0 }], view: { x: 0, y: 0, k: 1 } }], routes: {} });
+  st.loadDesign({ format: 'signalflow-design', pages: [{ id: 'p', name: 'P', objects: [{ id: 'm', type: 'device', device: 'MIC', x: 0, y: 0 }, { id: 'a', type: 'device', device: 'AMP', x: 400, y: 0 }], view: { x: 0, y: 0, k: 1 } }], routes: {} });
   S.mode = mode; S.net.readOnly = false; sent.length = 0;
   network(); syncLive();
 }
@@ -137,9 +137,17 @@ await t('deleting an earlier page keeps the page you are on', () => {
   assert.strictEqual(S.design.pages[S.design.page].id, cur);
 });
 
+await t('designs saved as FlowPatch or Patchbay open, and are saved as SignalFlow designs', () => {
+  for (const format of ['flowpatch-design', 'patchbay-design', 'signalflow-design']) {
+    st.loadDesign({ format, name: format, pages: [{ id: 'p', name: 'P', objects: [], view: { x: 0, y: 0, k: 1 } }], routes: {} });
+    assert.deepStrictEqual([S.design.name, S.design.format], [format, 'signalflow-design']);
+  }
+  assert.throws(() => st.loadDesign({ format: 'something-else' }), /Not a SignalFlow design file/);
+});
+
 await t('design files: values of the wrong kind are dropped or replaced', () => {
   st.loadDesign({
-    format: 'flowpatch-design', name: 7,
+    format: 'signalflow-design', name: 7,
     pages: [{ id: '"><x', name: null, view: { k: 'big' }, objects: [
       { id: 'a"b', type: 'group', x: '1', w: 5, color: 'red"/><script>' },
       { id: 'ok', type: 'text', text: 'Hi', size: '"><x', color: '#12ab34' },

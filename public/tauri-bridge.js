@@ -1,4 +1,4 @@
-// When running inside the FlowPatch desktop app (Tauri), route the UI's /api/* calls and
+// When running inside the SignalFlow desktop app (Tauri), route the UI's /api/* calls and
 // event stream to the Rust backend. In a normal browser this file does nothing.
 (() => {
   const T = window.__TAURI__;
@@ -51,7 +51,7 @@
   };
 
   // Native file dialogs + settings, used by app.js when present.
-  window.FlowPatchNative = {
+  window.SignalFlowNative = {
     save: (json, name) => invoke('save_design', { json, name }),
     open: () => invoke('open_design'),
     getSettings: () => invoke('get_settings'),
@@ -61,7 +61,7 @@
     mobile: /Android|iPhone|iPad/i.test(navigator.userAgent),
   };
   // Level meters: the Rust side emits "meters" about 25 times a second while subscribed.
-  window.FlowPatchMeters = {
+  window.SignalFlowMeters = {
     subscribe(cb) {
       let un = null, gone = false;
       listen('meters', (e) => cb(e.payload)).then((u) => { if (gone) u(); else un = u; });
@@ -69,5 +69,5 @@
       return () => { gone = true; un && un(); invoke('meter_stream', { on: false }); };
     },
   };
-  if (window.FlowPatchNative.mobile) document.documentElement.classList.add('mobile');
+  if (window.SignalFlowNative.mobile) document.documentElement.classList.add('mobile');
 })();

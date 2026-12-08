@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run after `tauri android init`: adds the multicast lock and network permissions FlowPatch needs.
+# Run after `tauri android init`: adds the multicast lock and network permissions SignalFlow needs.
 set -euo pipefail
 cd "$(dirname "$0")/../src-tauri"
 APP=gen/android/app/src/main
@@ -10,7 +10,7 @@ MAN=$APP/AndroidManifest.xml
 for perm in CHANGE_WIFI_MULTICAST_STATE ACCESS_WIFI_STATE ACCESS_NETWORK_STATE; do
   grep -q "android.permission.$perm" "$MAN" || sed -i "s#<application#<uses-permission android:name=\"android.permission.$perm\" />\n    <application#" "$MAN"
 done
-# Android 10: allow writing exports to Download/FlowPatch.
+# Android 10: allow writing exports to Download/SignalFlow.
 grep -q requestLegacyExternalStorage "$MAN" || sed -i 's#<application#<application android:requestLegacyExternalStorage="true"#' "$MAN"
 echo "Android project prepared: $ACT"
 grep -n "uses-permission\|requestLegacy" "$MAN"
