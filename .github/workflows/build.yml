@@ -138,9 +138,13 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Publishes whatever built: a platform whose build failed, or that never got a build machine, is left
+  # out instead of holding back the whole release. "Re-run failed jobs" later builds it and runs this job
+  # again, which adds it to the same release (uploads replace files of the same name).
+  # Nothing is published if the tests fail or the run is cancelled.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, android]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.test.result == 'success' }}
+    needs: [test, desktop, android]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/download-artifact@v8
@@ -148,8 +152,14 @@ jobs:
       - name: Attach installers to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          DESKTOP: ${{ needs.desktop.result }}
+          ANDROID: ${{ needs.android.result }}
         run: |
           ls -la dist
+          if [ -z "$(ls -A dist 2>/dev/null)" ]; then echo "::error::No platform built, so there is nothing to release"; exit 1; fi
+          if [ "$DESKTOP" != success ] || [ "$ANDROID" != success ]; then
+            echo "::warning::Some platforms did not build (desktop: $DESKTOP, android: $ANDROID). Publishing the ones that did; use Re-run failed jobs to add the rest."
+          fi
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "$GITHUB_REF_NAME" --notes "Installers for Windows, macOS, Linux, Raspberry Pi and Android."
           gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber

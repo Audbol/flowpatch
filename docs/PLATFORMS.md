@@ -2,6 +2,8 @@
 
 Installers for every platform are attached to each release on GitHub (Releases page).
 They are built automatically by `.github/workflows/build.yml`.
+If one platform's build fails or GitHub has no build machine for it (this happens with macOS), the release is published without it;
+re-running the failed job on the Actions tab later adds it to the same release.
 
 | Platform | File | Notes |
 |---|---|---|
