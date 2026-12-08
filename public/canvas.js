@@ -172,7 +172,7 @@ function wirePath(a, b, stagger) {
 // Many wires between the same two devices are drawn as one thick trunk with a channel count, fanning out to
 // each node at both ends. Click a trunk to show its wires separately (click the count badge to bundle them again).
 // Hovering a node or a fanned wire traces its full route and fades the other wires.
-export const BUNDLE_MIN = 2;
+export const BUNDLE_MIN = 4;
 /** Split wires ({txNum, rxNum}) between two devices into runs in sequence: n -> m, n+1 -> m+1, ...
  *  An output that also feeds another input doesn't break the run it belongs to. */
 export function seqRuns(list) {
