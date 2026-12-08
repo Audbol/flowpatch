@@ -168,4 +168,22 @@ await t('design files: values of the wrong kind are dropped or replaced', () => 
   assert.deepStrictEqual(d.snapshots[0].routes, { [amp(1)]: null });
 });
 
+await t('split devices: each half is found on its own page, and design files keep only valid halves', () => {
+  reset('offline');
+  const page0 = S.design.objects;
+  const amp = page0.find((o) => o.device === 'AMP');
+  amp.part = 'tx';
+  st.addPage(); // now on page 2
+  S.design.objects.push({ id: 'a2', type: 'device', device: 'AMP', x: 0, y: 0, part: 'rx' });
+  assert.strictEqual(st.pageOfDevice('AMP', 'tx'), 0);
+  assert.strictEqual(st.pageOfDevice('AMP', 'rx'), 1);
+  assert.strictEqual(st.pageOfDevice('AMP'), 1, 'any half: the current page first');
+  assert.strictEqual(st.pageOfDevice('MIC', 'rx'), 0, 'a whole block has both sides');
+  assert.ok(st.hasSide({ part: 'rx' }, 'rx') && !st.hasSide({ part: 'rx' }, 'tx') && st.hasSide({}, 'tx'));
+  const kept = st.cleanObject({ id: 'x', type: 'device', device: 'AMP', part: 'rx' });
+  const dropped = st.cleanObject({ id: 'y', type: 'device', device: 'AMP', part: '<b>' });
+  assert.strictEqual(kept.part, 'rx');
+  assert.ok(!('part' in dropped));
+});
+
 console.log(`\n${n} design-model tests passed`);

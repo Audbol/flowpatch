@@ -146,10 +146,12 @@ export function movePage(i, dir) {
   if (S.design.page === i) S.design.page = j; else if (S.design.page === j) S.design.page = i;
   changed();
 }
-/** Index of the first page (other than the current one, preferred) where a device is placed. */
-export function pageOfDevice(name) {
+/** Does this device object show that side ('rx' inputs, 'tx' outputs)? A split device has a block for each. */
+export const hasSide = (o, side) => !o.part || o.part === side;
+/** Index of the first page (the current one preferred) where a device is placed; with side, where that side is. */
+export function pageOfDevice(name, side) {
   const pages = S.design.pages;
-  const has = (p) => p.objects.some((o) => o.type === 'device' && o.device === name);
+  const has = (p) => p.objects.some((o) => o.type === 'device' && o.device === name && (!side || hasSide(o, side)));
   if (has(pages[S.design.page])) return S.design.page;
   return pages.findIndex(has);
 }
@@ -601,6 +603,7 @@ export function cleanObject(o, ids = new Set()) {
     if (o.label != null) c.label = strOr(o.label, String(o.label));
     if (c.show !== 'used' && c.show !== 'all') delete c.show;
     if (c.wires !== 'labels' && c.wires !== 'lines') delete c.wires;
+    if (c.part !== 'rx' && c.part !== 'tx') delete c.part;
   }
   if ('color' in c && !HEX.test(c.color)) delete c.color;
   return c;

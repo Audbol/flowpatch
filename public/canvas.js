@@ -1,5 +1,5 @@
 // Tesira-style design canvas: device objects with RX (input) / TX (output) nodes, wires = Dante subscriptions.
-import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken, txKey, splitTxKey, flagName, flagColor, isFlagRoute, flagRoutes, unflagRoutes } from './state.js';
+import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken, txKey, splitTxKey, flagName, flagColor, isFlagRoute, flagRoutes, unflagRoutes, hasSide } from './state.js';
 import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage, placedDeviceNames, cleanObject } from './state.js';
 
 const W = 240, HEAD = 36, ROW = 17, PAD = 6, GRID = 10;
@@ -55,11 +55,13 @@ function usage() {
   for (const [k, r] of effectiveRoutes()) { const [d, n] = splitKey(k); rx.add(`${d}|${n}`); tx.add(`${r.txDevice}|${r.txChannel}`); }
   return (usageCache = { rx, tx });
 }
-/** Channels drawn for a device object: all, or only connected ones when the block is collapsed. */
+/** Channels drawn for a device object: all, or only connected ones when the block is collapsed.
+ *  A split device's inputs block has no outputs, and its outputs block no inputs. */
 export function visibleChans(o, d) {
-  if (o.show !== 'used') return { rx: d.rx, tx: d.tx };
+  const rx = o.part === 'tx' ? [] : d.rx, tx = o.part === 'rx' ? [] : d.tx;
+  if (o.show !== 'used') return { rx, tx };
   const u = usage();
-  return { rx: d.rx.filter((c) => u.rx.has(`${d.name}|${c.num}`)), tx: d.tx.filter((c) => u.tx.has(`${d.name}|${c.name}`)) };
+  return { rx: rx.filter((c) => u.rx.has(`${d.name}|${c.num}`)), tx: tx.filter((c) => u.tx.has(`${d.name}|${c.name}`)) };
 }
 
 export function objSize(o) {
@@ -82,7 +84,8 @@ function toWorld(e) {
   return { x: (e.clientX - r.left - v.x) / v.k, y: (e.clientY - r.top - v.y) / v.k };
 }
 const objById = (id) => objs().find((o) => o.id === id);
-const deviceObj = (name) => objs().find((o) => o.type === 'device' && o.device === name);
+/** The block of a device on this page; with side ('rx'/'tx'), the block showing that side (a split device has two). */
+const deviceObj = (name, side) => objs().find((o) => o.type === 'device' && o.device === name && (!side || hasSide(o, side)));
 
 // ---------- expanded view ----------
 // Two devices side by side, large, with every channel shown. Only the wires between them are drawn (their
@@ -94,7 +97,8 @@ const blockW = (o) => o.fw || W;
 function focusObjs() {
   const [a, b] = focus.ids.map((id) => S.design.objects.find((o) => o.id === id));
   if (a?.type !== 'device' || b?.type !== 'device') return null;
-  return [{ ...a, x: 0, y: 0, show: 'all', wires: 'lines', fw: FW }, { ...b, x: FW + FGAP, y: 0, show: 'all', wires: 'lines', fw: FW }];
+  const whole = ({ part, ...o }, x) => ({ ...o, x, y: 0, show: 'all', wires: 'lines', fw: FW }); // a split device shows whole here
+  return [whole(a, 0), whole(b, FW + FGAP)];
 }
 /** Objects drawn and hit-tested: the expanded view's two blocks, or the page. */
 const objs = () => (focus && focusObjs()) || S.design.objects;
@@ -103,7 +107,7 @@ export const focusInfo = () => (focus && focusObjs()?.map((o) => o.device)) || n
 /** Open the expanded view of two device objects (ids). The one that feeds the other more goes on the left. */
 export function openFocus(ids) {
   const list = ids.map((id) => S.design.objects.find((o) => o.id === id));
-  if (list.length !== 2 || list.some((o) => o?.type !== 'device')) return false;
+  if (list.length !== 2 || list.some((o) => o?.type !== 'device') || list[0].device === list[1].device) return false;
   const routes = [...effectiveRoutes()];
   const feeds = (tx, rx) => routes.filter(([k, r]) => r.txDevice === tx && splitKey(k)[0] === rx).length;
   const [a, b] = list;
@@ -273,7 +277,7 @@ export function render() {
   world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.k})`);
   const routes = effectiveRoutes();
   const selPins = new Set(S.sel.pins.map((p) => `${p.obj}|${p.side}|${p.num}`));
-  const pageName = (name) => { const i = pageOfDevice(name); return i >= 0 && i !== S.design.page ? S.design.pages[i].name : null; };
+  const pageName = (name, side) => { const i = pageOfDevice(name, side); return i >= 0 && i !== S.design.page ? S.design.pages[i].name : null; };
 
   // groups
   let g = '';
@@ -298,7 +302,7 @@ export function render() {
   const lines = []; // wires drawn as lines: grouped into bundles below
   for (const [k, r] of routes) {
     const [rxDev, rxNum] = splitKey(k);
-    const ro = deviceObj(rxDev), to = deviceObj(r.txDevice);
+    const ro = deviceObj(rxDev, 'rx'), to = deviceObj(r.txDevice, 'tx');
     const txc = deviceInfo(r.txDevice).tx.find((c) => c.name === r.txChannel);
     if (ro) connectedRx.add(`${rxDev}|${rxNum}`);
     if (to && txc) connectedTx.add(`${r.txDevice}|${txc.num}`);
@@ -314,14 +318,14 @@ export function render() {
     }
     // label at the receiving end
     if (ro) {
-      const where = !to ? pageName(r.txDevice) : null;
+      const where = !to ? pageName(r.txDevice, 'tx') : null;
       rxTags.set(`${rxDev}|${rxNum}`, { text: `${S.design.wireLocks?.[k] && !lockBroken(k, routes) ? '🔒 ' : ''}${r.txDevice} · ${r.txChannel}${where ? ` (${where})` : ''}`, state: r.state, target: r.txDevice, color: colorWires() && r.state === 'ok' ? deviceColor(r.txDevice) : null });
     }
     // label at the sending end, when the receiver is in the design (this page as labels, or another page)
-    if (to && txc && (ro || pageName(rxDev) || (focus && pageOfDevice(rxDev) >= 0))) {
+    if (to && txc && (ro || pageName(rxDev, 'rx') || (focus && pageOfDevice(rxDev, 'rx') >= 0))) {
       const key = `${r.txDevice}|${txc.num}`;
       if (!txTags.has(key)) txTags.set(key, []);
-      const where = !ro ? pageName(rxDev) : null;
+      const where = !ro ? pageName(rxDev, 'rx') : null;
       txTags.get(key).push({ text: `${rxDev} · ${rxNum}${where ? ` (${where})` : ''}`, target: rxDev });
     }
   }
@@ -432,11 +436,11 @@ export function render() {
       <path class="head" d="M${o.x} ${o.y + HEAD}V${o.y + 5}a5 5 0 0 1 5 -5H${o.x + W - 5}a5 5 0 0 1 5 5V${o.y + HEAD}Z"/>
       <circle class="led" cx="${o.x + 14}" cy="${o.y + 13}" r="4"/>
       <text class="title" x="${o.x + 24}" y="${o.y + 17}">${esc(trunc(o.label || d.name, 24))}</text>
-      <text class="sub" x="${o.x + 24}" y="${o.y + 30}">${esc(trunc(`${d.model || ''}${o.label ? ' · ' + d.name : ''}`, ck ? 21 : 30))}</text>
+      <text class="sub" x="${o.x + 24}" y="${o.y + 30}">${esc(trunc(o.part ? `${o.part === 'tx' ? 'Outputs' : 'Inputs'} · ${o.label ? d.name : d.model || ''}` : `${d.model || ''}${o.label ? ' · ' + d.name : ''}`, ck ? 21 : 30))}</text>
       ${ck ? `<g class="clk ${ck.role === 'leader' ? 'lead' : 'follow'}"><title>${esc(ck.role === 'leader' ? `Clock leader${ck.preferred ? ' (preferred)' : ''}` : 'Clock follower')}</title><rect x="${o.x + W - 66}" y="${o.y + 22}" width="60" height="11" rx="5.5"/><text x="${o.x + W - 36}" y="${o.y + 30.5}" text-anchor="middle">${ck.role === 'leader' ? `${ck.preferred ? '★ ' : ''}LEADER` : 'FOLLOWER'}</text></g>` : ''}
-      <text class="cnt" x="${o.x + W - (locked ? 46 : 26)}" y="${o.y + 17}" text-anchor="end">${collapsed ? `${vis.rx.length}/${d.rx.length}×${vis.tx.length}/${d.tx.length}` : `${d.rx.length}×${d.tx.length}`}</text>
+      <text class="cnt" x="${o.x + W - (locked ? 46 : 26)}" y="${o.y + 17}" text-anchor="end">${o.part ? `${collapsed ? `${o.part === 'rx' ? vis.rx.length : vis.tx.length}/` : ''}${o.part === 'rx' ? `${d.rx.length} in` : `${d.tx.length} out`}` : collapsed ? `${vis.rx.length}/${d.rx.length}×${vis.tx.length}/${d.tx.length}` : `${d.rx.length}×${d.tx.length}`}</text>
       ${o.fw ? '' : `<g class="toggle" data-kind="toggle" data-id="${o.id}"><title>${collapsed ? 'Show all channels' : 'Show only connected channels'}</title><rect x="${o.x + W - 22}" y="${o.y + 5}" width="16" height="16" rx="3"/><text x="${o.x + W - 14}" y="${o.y + 17}" text-anchor="middle">${collapsed ? '▸' : '▾'}</text></g>`}
-      <line class="divider" x1="${o.x + W / 2}" y1="${o.y + HEAD + 3}" x2="${o.x + W / 2}" y2="${o.y + h - 3}"/>`;
+      ${o.part ? '' : `<line class="divider" x1="${o.x + W / 2}" y1="${o.y + HEAD + 3}" x2="${o.x + W / 2}" y2="${o.y + h - 3}"/>`}`;
     vis.rx.forEach((c, idx) => {
       const y = o.y + HEAD + PAD + idx * ROW + ROW / 2;
       const on = connectedRx.has(`${d.name}|${c.num}`) ? ' on' : '';
@@ -450,9 +454,9 @@ export function render() {
       const lk = S.design.wireLocks?.[rkey(d.name, c.num)];
       if (lk && !badged.has(rkey(d.name, c.num))) {
         const broken = lockBroken(rkey(d.name, c.num), routes);
-        s += padlock(o.x + W / 2 - 10, y, broken, broken ? `Locked to ${lk.txDevice} · ${lk.txChannel}, but that is not what feeds this input now. Right-click the input to restore or unlock.` : `Wire locked: ${lk.txDevice} · ${lk.txChannel}`);
+        s += padlock(o.part ? o.x + W - 16 : o.x + W / 2 - 10, y, broken, broken ? `Locked to ${lk.txDevice} · ${lk.txChannel}, but that is not what feeds this input now. Right-click the input to restore or unlock.` : `Wire locked: ${lk.txDevice} · ${lk.txChannel}`);
       }
-      if (tag) s += `<text class="tag st-${tag.state}"${tag.color ? ` style="fill:${tag.color}"` : ''} data-kind="tag" data-dev="${esc(tag.target)}" x="${o.x - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tag.text, 34))} ▸</text>`;
+      if (tag) s += `<text class="tag st-${tag.state}"${tag.color ? ` style="fill:${tag.color}"` : ''} data-kind="tag" data-dev="${esc(tag.target)}" data-side="tx" x="${o.x - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tag.text, 34))} ▸</text>`;
       const fin = flagIn.get(`${d.name}|${c.num}`);
       if (fin) {
         const { k: fk, r: fr } = fin;
@@ -479,7 +483,7 @@ export function render() {
           data: `data-id="${o.id}" data-num="${c.num}" data-tx="${esc(txKey(d.name, c.name))}" data-dev="${esc(d.name)}"` });
         s += f.html; tagX += f.w;
       }
-      if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" x="${tagX}" y="${y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
+      if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" data-side="rx" x="${tagX}" y="${y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
       s += `<g class="pin tx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="tx" data-num="${c.num}"><rect class="phit" x="${o.x + W - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x + W - 4}" y="${y - 4}" width="8" height="8"/></g>`;
     });
     if (!vis.rx.length && !vis.tx.length) {
@@ -591,7 +595,7 @@ function onDown(e) {
     o.show = o.show === 'used' ? 'all' : 'used';
     changed(); return;
   }
-  if (h.kind === 'tag') { focusDevice(h.el.dataset.dev); return; }
+  if (h.kind === 'tag') { focusDevice(h.el.dataset.dev, h.el.dataset.side); return; }
   if (h.kind === 'flag') {
     if (h.side === 'tx') { // an output's flag: drag it onto inputs to connect them with the flag
       const pin = { obj: h.id, side: 'tx', num: h.num };
@@ -792,7 +796,7 @@ function onDbl(e) {
   const h = hit(e);
   if (h.kind === 'pin') { emit('edit-chlabel', { dev: objById(h.id).device, side: h.side, num: h.num }); return; }
   if (h.kind === 'flag') {
-    if (h.side === 'rx') focusDevice(h.el.dataset.dev);
+    if (h.side === 'rx') focusDevice(h.el.dataset.dev, 'tx');
     else emit('context-menu', { x: e.clientX, y: e.clientY, hit: h, world: toWorld(e) });
     return;
   }
@@ -836,6 +840,50 @@ export function addDevice(name, x, y) {
   S.sel.objects = new Set([o.id]);
   changed(); emit('selection');
   return o;
+}
+
+// ---------- split devices ----------
+/** Split a device's block in two: its outputs where the block was, its inputs in a block beside it. Both are the
+ *  same device (same colour, same wiring) and can be moved, collapsed or shown as labels on their own. */
+export function splitDevice(id) {
+  closeFocus();
+  const o = S.design.objects.find((x) => x.id === id);
+  if (o?.type !== 'device' || o.part) return false;
+  const d = deviceInfo(o.device);
+  if (!d.rx.length || !d.tx.length) { toast(`${o.label || o.device} has only ${d.rx.length ? 'inputs' : 'outputs'}: nothing to split`, 'info'); return false; }
+  if (objLocked(o)) { toast(`🔒 ${o.device} is locked: unlock it to split its block`, 'error'); return false; }
+  checkpoint();
+  o.part = 'tx';
+  const rx = { ...o, id: uid(), part: 'rx', x: snap(o.x + W + 160) };
+  rx.y = freeY(rx, o.y);
+  S.design.objects.splice(S.design.objects.indexOf(o) + 1, 0, rx);
+  S.sel.objects = new Set([o.id, rx.id]); S.sel.wire = null; S.sel.pins = [];
+  changed(); emit('selection');
+  return true;
+}
+/** Put a split device back in one block, where the clicked half is (the other half on this page goes). */
+export function joinDevice(id) {
+  closeFocus();
+  const o = S.design.objects.find((x) => x.id === id);
+  if (o?.type !== 'device' || !o.part) return false;
+  if (objLocked(o)) { toast(`🔒 ${o.device} is locked: unlock it to join its blocks`, 'error'); return false; }
+  checkpoint();
+  const other = S.design.objects.find((x) => x !== o && x.type === 'device' && x.device === o.device);
+  delete o.part;
+  if (other) { S.design.objects = S.design.objects.filter((x) => x !== other); if (!o.label && other.label) o.label = other.label; }
+  S.sel.objects = new Set([o.id]); S.sel.wire = null; S.sel.pins = [];
+  changed(); emit('selection');
+  return true;
+}
+/** The first y from `y` down where block o (at its x) doesn't overlap another block or text. */
+function freeY(o, y) {
+  const { w, h } = objSize(o);
+  for (let i = 0; i < 500; i++) {
+    const q = S.design.objects.find((q) => q !== o && q.type !== 'group' && (() => { const s = objSize(q); return q.x < o.x + w + 20 && o.x < q.x + s.w + 20 && q.y < y + h + 20 && y < q.y + s.h + 20; })());
+    if (!q) break;
+    y = snap(q.y + objSize(q).h + 40);
+  }
+  return y;
 }
 
 export function addAnnotation(kind, x, y) {
@@ -938,7 +986,7 @@ export function autoArrange() {
   if (!devs.length) return;
   checkpoint();
   const pinned = devs.filter(objLocked).map((o) => [o, o.x, o.y]); // locked blocks keep their place
-  const io = (o) => { const d = deviceInfo(o.device); return { rx: d.rx.length, tx: d.tx.length }; };
+  const io = (o) => { const d = deviceInfo(o.device); return { rx: o.part === 'tx' ? 0 : d.rx.length, tx: o.part === 'rx' ? 0 : d.tx.length }; };
   const colOf = (o) => { const { rx, tx } = io(o); return rx && !tx ? 2 : tx && !rx ? 0 : 1; };
   const cols = [[], [], []];
   for (const o of devs) cols[colOf(o)].push(o);
@@ -957,13 +1005,15 @@ export function autoArrange() {
 
 export function selectAll() { S.sel.objects = new Set(objs().map((o) => o.id)); S.sel.wire = null; S.sel.pins = []; render(); emit('selection'); }
 
-/** Jump to a device: switch to the page it is on (if any), select it and center the view on it. */
-export function focusDevice(name) {
+/** Jump to a device: switch to the page it is on (if any), select it and center the view on it.
+ *  With side ('rx'/'tx'), go to the block showing that side when the device is split. */
+export function focusDevice(name, side) {
   closeFocus();
-  const i = pageOfDevice(name);
+  if (side && pageOfDevice(name, side) < 0) side = undefined;
+  const i = pageOfDevice(name, side);
   if (i < 0) { emit('toast', { msg: `${name} is not placed on any page`, level: 'info' }); return; }
   switchPage(i);
-  const o = deviceObj(name);
+  const o = deviceObj(name, side);
   S.sel.objects = new Set([o.id]); S.sel.wire = null; S.sel.pins = [];
   centerOn(o); changed(); emit('selection'); emit('view');
 }
@@ -982,8 +1032,9 @@ export function pasteClipboard(offset = 30) {
   let items = clip;
   if (!items) { try { items = JSON.parse(localStorage.getItem('flowpatch.clipboard') || 'null'); } catch (_) {} }
   if (!items || !items.length) return { pasted: 0, skipped: 0 };
-  // A device can appear only once per page; devices already here are skipped.
-  const fresh = items.filter((o) => o.type !== 'device' || !deviceObj(o.device));
+  // A device can appear only once per page (or once as each half, when split); devices already here are skipped.
+  const taken = (o) => S.design.objects.some((x) => x.type === 'device' && x.device === o.device && (!o.part || !x.part || x.part === o.part));
+  const fresh = items.filter((o) => o.type !== 'device' || !taken(o));
   const skipped = items.length - fresh.length;
   if (!fresh.length) return { pasted: 0, skipped };
   checkpoint();

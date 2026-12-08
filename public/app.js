@@ -1,6 +1,6 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagColor, setFlagColor, flagRoutes, unflagRoutes, removeFlag, flagsOf, pruneFlags } from './state.js';
-import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG, connectToFlag, focusInfo, openFocus, closeFocus, swapFocus } from './canvas.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagColor, setFlagColor, flagRoutes, unflagRoutes, removeFlag, flagsOf, pruneFlags, hasSide } from './state.js';
+import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG, connectToFlag, focusInfo, openFocus, closeFocus, swapFocus, splitDevice, joinDevice } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
 const $ = (s) => document.querySelector(s);
@@ -369,10 +369,11 @@ function renderProps(force) {
   const el = $('#props');
   const a = document.activeElement;
   if (force !== true && el.contains(a) && a.matches('input:not([type=checkbox]):not([type=button]), textarea, select')) return;
-  const sel = [...S.sel.objects].map((id) => S.design.objects.find((o) => o.id === id)).filter(Boolean);
+  let sel = [...S.sel.objects].map((id) => S.design.objects.find((o) => o.id === id)).filter(Boolean);
   if (S.sel.wire) return void (el.innerHTML = wireProps(S.sel.wire));
+  if (sel.length === 2 && sel.every((o) => o.type === 'device' && o.device === sel[0].device)) sel = [sel[0]]; // both halves of a split device
   if (sel.length > 1) {
-    const two = sel.filter((o) => o.type === 'device').length === 2;
+    const two = sel.length === 2 && selectedDeviceIds().length === 2;
     return void (el.innerHTML = `<p class="muted">${sel.length} objects selected.</p>${focusInfo() ? '' : `${two ? '<button class="wide primary" data-pcmd="expand" title="Both devices side by side, large, with every channel. Esc closes it.">⤢ Expanded view</button>' : ''}<button class="wide" data-pcmd="del">Remove from design</button>`}`);
   }
   const o = sel[0];
@@ -495,7 +496,9 @@ $('#props').addEventListener('input', (e) => {
   if (t.dataset.dprop) { S.design.name = t.value; changed(); return; }
   if (!t.dataset.prop) return;
   const o = S.design.objects.find((x) => S.sel.objects.has(x.id)); if (!o) return;
-  o[t.dataset.prop] = t.type === 'number' ? Number(t.value) : t.value;
+  const v = t.type === 'number' ? Number(t.value) : t.value;
+  // a canvas label belongs to the device: both halves of a split device carry it
+  for (const x of o.type === 'device' && t.dataset.prop === 'label' ? S.design.objects.filter((x) => x.type === 'device' && x.device === o.device) : [o]) x[t.dataset.prop] = v;
   render(); renderChrome(); localStorage.setItem('flowpatch.design', JSON.stringify(S.design));
 });
 $('#props').addEventListener('click', (e) => {
@@ -555,19 +558,22 @@ function showContextMenu({ x, y, hit, world }) {
       S.sel.wire = null; S.sel.pins = []; render(); renderProps(true);
     }
     if (o.type === 'device') {
-      const devs = [...S.sel.objects].map((id) => S.design.objects.find((q) => q.id === id)).filter((q) => q?.type === 'device').map((q) => q.device);
+      const devs = [...new Set([...S.sel.objects].map((id) => S.design.objects.find((q) => q.id === id)).filter((q) => q?.type === 'device').map((q) => q.device))];
       const lockAll = !devs.every(isLocked);
       if (adv()) items.push([`${lockAll ? '🔒 Lock' : '🔓 Unlock'}${devs.length > 1 ? ` ${devs.length} devices` : ' device'}`, () => { setLocked(devs, lockAll); renderProps(); renderChrome(); }]);
       if (!focusInfo() && devs.length === 2) items.push(['⤢ Expanded view of these two', expandSelection]);
       items.push(null);
       if (settable(netDevice(o.device))) items.push(['Identify (flash its LEDs)', () => identifyDevice(o.device)]);
       items.push(['Rename label…', () => editLabel(o)]);
-      items.push(['Disconnect all inputs', () => disconnectDevice(o.device, 'rx')]);
-      items.push(['Disconnect all outputs', () => disconnectDevice(o.device, 'tx')]);
-      items.push(['Wire 1:1 from…', () => pickSource(o.device)]);
-      items.push(...wireLockItems(deviceInfo(o.device).rx.map((c) => rkey(o.device, c.num)).filter((k) => effectiveRoutes().has(k) || S.design.wireLocks?.[k]), 'input wire'));
+      if (hasSide(o, 'rx')) items.push(['Disconnect all inputs', () => disconnectDevice(o.device, 'rx')]);
+      if (hasSide(o, 'tx')) items.push(['Disconnect all outputs', () => disconnectDevice(o.device, 'tx')]);
+      if (hasSide(o, 'rx')) items.push(['Wire 1:1 from…', () => pickSource(o.device)]);
+      if (hasSide(o, 'rx')) items.push(...wireLockItems(deviceInfo(o.device).rx.map((c) => rkey(o.device, c.num)).filter((k) => effectiveRoutes().has(k) || S.design.wireLocks?.[k]), 'input wire'));
       items.push(null);
       if (!focusInfo()) {
+        const d = deviceInfo(o.device);
+        if (devs.length === 1 && !o.part && d.rx.length && d.tx.length) items.push(['⇹ Split into inputs and outputs', () => { if (splitDevice(o.id)) toast(`${o.label || o.device}: outputs and inputs are now separate blocks. Drag them where you like, or use Arrange (outputs left, inputs right).`, 'info'); }]);
+        if (devs.length === 1 && o.part) items.push(['Join inputs and outputs in one block', () => joinDevice(o.id)]);
         items.push([o.show === 'used' ? 'Show all channels' : 'Show only connected channels', () => { checkpoint(); o.show = o.show === 'used' ? 'all' : 'used'; changed(); }]);
         items.push([o.wires === 'labels' ? 'Draw wires as lines' : 'Show wires as labels', () => { checkpoint(); o.wires = o.wires === 'labels' ? 'lines' : 'labels'; changed(); }]);
         items.push(null);
@@ -581,14 +587,14 @@ function showContextMenu({ x, y, hit, world }) {
       items.push(['Remove from this page', () => deleteSelection()]);
     }
   } else if (hit.kind === 'tag') {
-    items.push([`Go to ${hit.el.dataset.dev}`, () => focusDevice(hit.el.dataset.dev)]);
+    items.push([`Go to ${hit.el.dataset.dev}`, () => focusDevice(hit.el.dataset.dev, hit.el.dataset.side)]);
   } else if (hit.kind === 'flag') {
     const tk = hit.el.dataset.tx, [sd, sc] = splitTxKey(tk), name = flagName(sd, sc) || sc;
     if (hit.side === 'rx') {
       S.sel.wire = hit.key; S.sel.objects.clear(); S.sel.pins = []; render();
       const locked = !!wireLock(...splitKey(hit.key));
       if (adv()) items.push(['Show as wire', () => showAsWires([hit.key])]);
-      items.push([`Go to ${sd}`, () => focusDevice(sd)]);
+      items.push([`Go to ${sd}`, () => focusDevice(sd, 'tx')]);
       if (adv()) items.push([`Edit flag “${name}” (name, colour)…`, () => flagDialog(sd, sc)]);
       if (adv()) items.push(['Connect to another flag…', () => connectFlagDialog([{ dev: splitKey(hit.key)[0], num: splitKey(hit.key)[1] }])]);
       items.push(null, ...wireLockItems([hit.key]));
@@ -598,7 +604,7 @@ function showContextMenu({ x, y, hit, world }) {
       if (adv()) items.push([`Edit flag “${name}” (name, colour)…`, () => flagDialog(sd, sc)]);
       if (adv()) items.push([dests.length ? `Remove flag: draw its ${dests.length === 1 ? 'wire' : `${dests.length} wires`} again` : 'Remove flag', () => { checkpoint(); removeFlag(tk); changed(); }]);
       const devs = [...new Set(dests.map((k) => splitKey(k)[0]))].filter((d) => d !== sd);
-      if (devs.length) items.push(null, ...devs.slice(0, 10).map((d) => [`Go to ${d}`, () => focusDevice(d)]));
+      if (devs.length) items.push(null, ...devs.slice(0, 10).map((d) => [`Go to ${d}`, () => focusDevice(d, 'rx')]));
     }
   } else {
     if (focusInfo()) items.push(['⇄ Swap sides', swapFocus], ['✕ Close expanded view', closeFocus], null);
@@ -835,7 +841,12 @@ function editLabel(o) {
   modal(`<h3>${o.type === 'device' ? 'Canvas label for ' + esc(o.device) : 'Edit ' + (o.type === 'text' ? 'text' : 'group label')}</h3>
     <input id="lbl" value="${esc(o[field] || '')}" placeholder="${esc(o.device || '')}">
     ${o.type === 'device' ? '<p class="muted">The label only changes how the object appears in this design. The Dante device name on the network is not changed.</p>' : ''}`,
-  'OK', () => { checkpoint(); o[field] = $('#lbl').value; changed(); });
+  'OK', () => {
+    checkpoint();
+    // both halves of a split device carry its label
+    for (const x of o.type === 'device' ? S.design.objects.filter((x) => x.type === 'device' && x.device === o.device) : [o]) x[field] = $('#lbl').value;
+    changed();
+  });
   setTimeout(() => { $('#lbl').focus(); $('#lbl').select(); }, 0);
 }
 
@@ -1088,11 +1099,11 @@ $('#issue-list').addEventListener('click', (e) => {
   const li = e.target.closest('[data-issue]'); if (!li) return;
   const it = shownIssues[Number(li.dataset.issue)]; if (!it) return;
   const [dev] = splitKey(it.key);
-  setView('canvas'); focusDevice(dev);
+  setView('canvas'); focusDevice(dev, 'rx');
   if (pageOfDevice(dev) < 0) return;
   S.sel.objects.clear();
   if (effectiveRoutes().has(it.key)) S.sel.wire = it.key;
-  else { const o = S.design.objects.find((x) => x.type === 'device' && x.device === dev); S.sel.pins = o ? [{ obj: o.id, side: 'rx', num: splitKey(it.key)[1] }] : []; }
+  else { const o = S.design.objects.find((x) => x.type === 'device' && x.device === dev && hasSide(x, 'rx')); S.sel.pins = o ? [{ obj: o.id, side: 'rx', num: splitKey(it.key)[1] }] : []; }
   render(); renderProps(true);
 });
 
@@ -1366,7 +1377,12 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('resize', () => emit('view'));
 
 // ---------- expanded view: two devices side by side ----------
-function selectedDeviceIds() { return [...S.sel.objects].filter((id) => S.design.objects.find((o) => o.id === id)?.type === 'device'); }
+/** Selected device blocks, one per device (both halves of a split device count once). */
+function selectedDeviceIds() {
+  const seen = new Set();
+  return [...S.sel.objects].map((id) => S.design.objects.find((o) => o.id === id))
+    .filter((o) => o?.type === 'device' && !seen.has(o.device) && seen.add(o.device)).map((o) => o.id);
+}
 function expandSelection() {
   if (focusInfo()) { closeFocus(); return; }
   const ids = selectedDeviceIds();
