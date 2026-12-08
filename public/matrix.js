@@ -8,7 +8,7 @@ export function initMatrix(el) {
   host = el;
   host.addEventListener('click', onClick);
   host.addEventListener('mouseover', onHover);
-  host.addEventListener('input', (e) => { if (e.target.id === 'mx-filter') { filter = e.target.value.toLowerCase(); renderMatrix(true); } });
+  host.addEventListener('input', (e) => { if (e.target.id === 'mx-filter') { filter = e.target.value; renderMatrix(true); } });
   host.addEventListener('change', (e) => { if (e.target.id === 'mx-placed') { onlyPlaced = e.target.checked; renderMatrix(); } });
   on('render', () => S.view === 'matrix' && renderMatrix());
 }
@@ -25,9 +25,10 @@ export function renderMatrix(keepFocus) {
   if (!host) return;
   const routes = effectiveRoutes();
   const all = deviceList();
-  const match = (d, c) => !filter || d.name.toLowerCase().includes(filter) || c.name.toLowerCase().includes(filter) || [chLabel(d.name, 'rx', c.num), chLabel(d.name, 'tx', c.num)].some((l) => l.toLowerCase().includes(filter));
-  const txDevs = all.filter((d) => d.tx.length).map((d) => ({ d, chans: d.tx.filter((c) => match(d, c)) })).filter((x) => x.chans.length);
-  const rxDevs = all.filter((d) => d.rx.length).map((d) => ({ d, chans: d.rx.filter((c) => match(d, c)) })).filter((x) => x.chans.length);
+  const f = filter.trim().toLowerCase();
+  const match = (d, c, side) => !f || d.name.toLowerCase().includes(f) || c.name.toLowerCase().includes(f) || chLabel(d.name, side, c.num).toLowerCase().includes(f);
+  const txDevs = all.filter((d) => d.tx.length).map((d) => ({ d, chans: d.tx.filter((c) => match(d, c, 'tx')) })).filter((x) => x.chans.length);
+  const rxDevs = all.filter((d) => d.rx.length).map((d) => ({ d, chans: d.rx.filter((c) => match(d, c, 'rx')) })).filter((x) => x.chans.length);
 
   // header rows
   let h1 = '<th class="corner" rowspan="2"><div class="mx-tools"><input id="mx-filter" placeholder="Filter channels…" value="' + esc(filter) + '"><label><input type="checkbox" id="mx-placed"' + (onlyPlaced ? ' checked' : '') + '> Only devices on canvas</label><div class="mx-axis"><span>Transmitters →</span><span>↓ Receivers</span></div></div></th>';
@@ -67,9 +68,10 @@ export function renderMatrix(keepFocus) {
     }
   }
   const empty = !txDevs.length && !rxDevs.length ? '<div class="mx-empty">No devices match.</div>' : '';
-  const focus = keepFocus && document.activeElement?.id === 'mx-filter';
+  const act = document.activeElement, focus = keepFocus && act?.id === 'mx-filter';
+  const caret = focus ? [act.selectionStart, act.selectionEnd] : null;
   host.innerHTML = `<table class="matrix"><thead><tr>${h1}</tr><tr>${h2}</tr></thead><tbody>${body}</tbody></table>${empty}`;
-  if (focus) { const f = host.querySelector('#mx-filter'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+  if (focus) { const el = host.querySelector('#mx-filter'); el.focus(); el.setSelectionRange(...caret); }
 }
 
 function onClick(e) {

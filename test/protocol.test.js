@@ -53,7 +53,7 @@ t('parsers survive garbage', () => {
   const junk = Buffer.from('27ff0005', 'hex');
   assert.deepStrictEqual(P.parse.rxChannels(junk, 16, 'x'), []);
   assert.deepStrictEqual(P.parse.txChannels(junk, 1, 16), []);
-  assert.deepStrictEqual(P.parse.channelCount(junk), { tx: 0, rx: 0 });
+  assert.strictEqual(P.parse.channelCount(junk), null); // too short (or an error reply): not "0 channels"
 });
 
 t('mDNS response parsing (PTR + SRV + A)', () => {
@@ -68,6 +68,31 @@ t('mDNS response parsing (PTR + SRV + A)', () => {
   assert.strictEqual(p.records[0].data, 'AMP-1._netaudio-arc._udp.local');
   assert.strictEqual(p.records[1].data.port, 4440);
   assert.strictEqual(p.records[2].data, '192.168.1.50');
+  assert.strictEqual(p.records[0].ttl, 120);
+});
+
+t('mDNS: a record whose data runs past the packet is dropped, not half-read', () => {
+  const hdr = Buffer.alloc(12); hdr.writeUInt16BE(0x8400, 2); hdr.writeUInt16BE(2, 6);
+  const head = (name, type, len) => { const f = Buffer.alloc(10); f.writeUInt16BE(type, 0); f.writeUInt16BE(1, 2); f.writeUInt32BE(0, 4); f.writeUInt16BE(len, 8); return Buffer.concat([encodeName(name), f]); };
+  const ok = Buffer.concat([head('amp.local', 1, 4), Buffer.from([10, 0, 0, 9])]);
+  const cut = Buffer.concat([head('bad.local', 1, 40), Buffer.from([10, 0])]);
+  const p = parsePacket(Buffer.concat([hdr, ok, cut]));
+  assert.deepStrictEqual(p.records.map((r) => [r.name, r.data, r.ttl]), [['amp.local', '10.0.0.9', 0]]);
+});
+
+t('channel count: a refused or short reply is not "no channels"; counts are capped', () => {
+  const reply = (result, tx, rx) => { const b = Buffer.alloc(16); b.writeUInt16BE(result, 8); b.writeUInt16BE(tx, 12); b.writeUInt16BE(rx, 14); return b; };
+  assert.deepStrictEqual(P.parse.channelCount(reply(0x0001, 8, 16)), { tx: 8, rx: 16 });
+  assert.strictEqual(P.parse.channelCount(reply(0x0022, 8, 16)), null);
+  assert.deepStrictEqual(P.parse.channelCount(reply(0x8112, 60000, 2)), { tx: 1024, rx: 2 });
+});
+
+t('names: Dante limits are bytes, not characters; no control characters', () => {
+  assert.doesNotThrow(() => P.checkChannelName('a'.repeat(31)));
+  assert.throws(() => P.checkChannelName('é'.repeat(16)), /1-31/); // 32 bytes in UTF-8
+  assert.throws(() => P.checkChannelName('Vox\nLead'));
+  assert.throws(() => P.checkChannelName(42), /1-31/);
+  assert.throws(() => P.checkDeviceName('A'.repeat(32)), /1-31/);
 });
 
 

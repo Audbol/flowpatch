@@ -34,6 +34,8 @@ struct Dev {
     tx: Vec<TxCh>,
     rx: Vec<RxCh>,
     polling: bool,
+    /// a refresh asked for (after a command) while a poll was running: Some(full) runs one more when it ends
+    again: Option<bool>,
 }
 
 #[derive(Default)]
@@ -129,7 +131,7 @@ impl DanteDriver {
         // ARC reply dispatcher
         let i = inner.clone();
         thread::spawn(move || {
-            let mut buf = [0u8; 4096];
+            let mut buf = vec![0u8; 65536];
             while !i.stop.load(Ordering::Relaxed) {
                 if let Ok((n, from)) = i.sock.recv_from(&mut buf) {
                     let b = buf[..n].to_vec();
@@ -205,20 +207,26 @@ fn instance_name(fqdn: &str) -> String {
 
 fn on_record(i: &Arc<Inner>, r: Record, from: Ipv4Addr) {
     let lname = r.name.to_ascii_lowercase();
-    if lname.contains("_netaudio-") || matches!(r.data, RData::A(_)) {
-        i.diag.note("mdns", from.to_string(), format!("{} {:?}", r.name, r.data));
-    }
-    match r.data {
-        RData::A(ip) => {
-            i.hosts.lock().unwrap().insert(lname, ip);
-            resolve_hosts(i);
+    if let RData::A(ip) = r.data {
+        // only the addresses of hosts our devices use go into the capture (every A record on the LAN would flood it)
+        if i.devs.lock().unwrap().values().any(|d| d.host.as_deref() == Some(lname.as_str())) {
+            i.diag.note("mdns", from.to_string(), format!("{} {:?}", r.name, r.data));
         }
+        i.hosts.lock().unwrap().insert(lname, ip);
+        resolve_hosts(i);
+        return;
+    }
+    if !lname.contains("_netaudio-") { return; }
+    i.diag.note("mdns", from.to_string(), format!("{} {:?}{}", r.name, r.data, if r.ttl == 0 { " (goodbye)" } else { "" }));
+    if r.ttl == 0 { goodbye(i, &lname, &r.data); return; }
+    match r.data {
         RData::Ptr(target) if lname == ARC => { ensure(i, &instance_name(&target), from); }
         RData::Srv { port, target } if lname.ends_with(ARC) => {
             let name = instance_name(&r.name);
             ensure(i, &name, from);
             if let Some(d) = i.devs.lock().unwrap().get_mut(&name) { d.port = port; d.host = Some(target.to_ascii_lowercase()); }
             resolve_hosts(i);
+            drop_renamed(i, &name);
         }
         RData::Txt(kv) if lname.contains("._netaudio-") => {
             let name = instance_name(&r.name);
@@ -232,11 +240,42 @@ fn on_record(i: &Arc<Inner>, r: Record, from: Ipv4Addr) {
             }
             if changed { (i.notify)(); }
         }
-        _ if lname.contains("_netaudio-") => {
-            for d in i.devs.lock().unwrap().values_mut() { if d.ip == from { d.last_seen = Instant::now(); } }
-        }
-        _ => {}
+        // Other Dante records (e.g. channel PTRs) refresh the device they name, if it is at that address.
+        // Not every device at the address: a renamed device's old name would otherwise never go offline.
+        RData::Ptr(target) => refresh_named(i, &instance_name(&target), from),
+        _ => refresh_named(i, &instance_name(&r.name), from),
     }
+}
+
+fn refresh_named(i: &Arc<Inner>, name: &str, from: Ipv4Addr) {
+    if let Some(d) = i.devs.lock().unwrap().get_mut(name) { if d.ip == from { d.last_seen = Instant::now(); } }
+}
+
+/// TTL 0: the device withdraws a record. A withdrawn ARC service (e.g. the old name after a rename) goes offline.
+fn goodbye(i: &Arc<Inner>, lname: &str, data: &RData) {
+    let RData::Ptr(target) = data else { return };
+    if lname != ARC { return; }
+    let name = instance_name(target);
+    let mut devs = i.devs.lock().unwrap();
+    if let Some(d) = devs.get_mut(&name) {
+        if d.online {
+            d.online = false;
+            drop(devs);
+            (i.log)("info", format!("{name} left the network"));
+            (i.notify)();
+        }
+    }
+}
+
+/// Another entry at the same address and control port is the same device under its old name: drop it.
+fn drop_renamed(i: &Arc<Inner>, name: &str) {
+    let mut devs = i.devs.lock().unwrap();
+    let Some((ip, port)) = devs.get(name).map(|d| (d.ip, d.port)) else { return };
+    let old: Vec<String> = devs.values().filter(|o| o.name != name && o.ip == ip && o.port == port).map(|o| o.name.clone()).collect();
+    for n in &old { devs.remove(n); }
+    drop(devs);
+    for n in &old { (i.log)("info", format!("{n} is now called {name}")); }
+    if !old.is_empty() { (i.notify)(); }
 }
 
 fn ensure(i: &Arc<Inner>, name: &str, ip: Ipv4Addr) {
@@ -249,7 +288,7 @@ fn ensure(i: &Arc<Inner>, name: &str, ip: Ipv4Addr) {
         None => {
             devs.insert(name.to_string(), Dev {
                 name: name.to_string(), ip, port: 4440, host: None, txt: BTreeMap::new(), online: true, last_seen: Instant::now(),
-                error: None, counts: None, tx: vec![], rx: vec![], polling: false,
+                error: None, counts: None, tx: vec![], rx: vec![], polling: false, again: None,
             });
             drop(devs);
             (i.log)("info", format!("Discovered {name} @ {ip}"));
@@ -339,11 +378,14 @@ fn command(i: &Inner, addr: SocketAddrV4, what: &str, build: &dyn Fn(u16) -> Vec
 }
 
 /// Read channel lists/subscriptions for one device on a worker thread (skipped if already polling).
-fn poll(i: &Arc<Inner>, name: &str, full: bool) {
+fn poll(i: &Arc<Inner>, name: &str, full: bool) { poll_req(i, name, full, false) }
+/// A refresh after a command: if a poll is already running, one more runs when it ends (its data may predate the command).
+fn poll_again(i: &Arc<Inner>, name: &str, full: bool) { poll_req(i, name, full, true) }
+fn poll_req(i: &Arc<Inner>, name: &str, full: bool, again: bool) {
     let (addr, counts) = {
         let mut devs = i.devs.lock().unwrap();
         let Some(d) = devs.get_mut(name) else { return };
-        if d.polling { return; }
+        if d.polling { if again { d.again = Some(d.again.unwrap_or(false) || full); } return; }
         d.polling = true;
         (SocketAddrV4::new(d.ip, d.port), d.counts)
     };
@@ -355,7 +397,7 @@ fn poll(i: &Arc<Inner>, name: &str, full: bool) {
             let counts = match (full, counts) {
                 (false, Some(c)) => c,
                 _ => {
-                    let c = p::parse_channel_count(&request(&i, addr, &p::channel_count)?);
+                    let c = p::parse_channel_count(&request(&i, addr, &p::channel_count)?).ok_or("channel count request refused")?;
                     let mut tx: BTreeMap<u16, TxCh> = BTreeMap::new();
                     let mut start = 1;
                     // Devices return as many entries per reply as fit (not always 16): continue after the last one.
@@ -389,9 +431,11 @@ fn poll(i: &Arc<Inner>, name: &str, full: bool) {
             Ok((fresh, rx.into_values().collect()))
         })();
 
+        let again = {
         let mut devs = i.devs.lock().unwrap();
         let Some(d) = devs.get_mut(&name) else { return };
         d.polling = false;
+        let again = d.again.take();
         match res {
             Ok((fresh, rx)) => {
                 let mut changed = d.error.take().is_some();
@@ -415,6 +459,9 @@ fn poll(i: &Arc<Inner>, name: &str, full: bool) {
                 }
             }
         }
+        again
+        };
+        if let Some(f) = again { poll(&i, &name, f); }
     });
 }
 
@@ -469,6 +516,8 @@ impl Driver for DanteDriver {
         let mut devs = self.inner.devs.lock().unwrap();
         if let Some(mut d) = devs.remove(old) {
             d.name = new.to_string();
+            d.polling = false;
+            d.again = None;
             devs.insert(new.to_string(), d);
         }
         drop(devs);
@@ -487,7 +536,7 @@ impl Driver for DanteDriver {
         }
         let i = self.inner.clone();
         let n = device.to_string();
-        thread::spawn(move || { thread::sleep(Duration::from_millis(300)); poll(&i, &n, true); });
+        thread::spawn(move || { thread::sleep(Duration::from_millis(300)); poll_again(&i, &n, true); });
         Ok(())
     }
 
@@ -549,8 +598,10 @@ impl Driver for DanteDriver {
         }).collect()
     }
 
+    /// Re-browse (finds devices plugged in since the last query) and re-read every online device.
     fn refresh(&self) {
-        let names: Vec<String> = self.inner.devs.lock().unwrap().keys().cloned().collect();
+        if let Some(s) = self.inner.mdns_tx.get() { mdns::send_query(s, &self.inner.ifaces, &mdns::build_query(&SERVICES)); }
+        let names: Vec<String> = self.inner.devs.lock().unwrap().values().filter(|d| d.online).map(|d| d.name.clone()).collect();
         for n in names { poll(&self.inner, &n, true); }
     }
 }
@@ -567,7 +618,7 @@ impl DanteDriver {
         let has = || self.inner.devs.lock().unwrap().get(name)
             .and_then(|d| d.txt.get(key)).and_then(|v| v.parse::<f64>().ok())
             .map_or(false, |v| (v - want).abs() < 0.5);
-        let q = mdns::build_query(&[ARC]);
+        let q = mdns::build_query(&SERVICES); // rate / en / latency_ns come in the channel service's TXT records
         for _ in 0..6 {
             thread::sleep(Duration::from_secs(1));
             if has() { return true; }
@@ -578,6 +629,6 @@ impl DanteDriver {
     fn repoll(&self, name: &str) {
         let i = self.inner.clone();
         let n = name.to_string();
-        thread::spawn(move || { thread::sleep(Duration::from_millis(250)); poll(&i, &n, false); });
+        thread::spawn(move || { thread::sleep(Duration::from_millis(250)); poll_again(&i, &n, false); });
     }
 }

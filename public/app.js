@@ -10,6 +10,7 @@ let propsDevice = null;
 // ---------- boot ----------
 try { const saved = JSON.parse(localStorage.getItem('flowpatch.design')); if (saved) loadDesign(saved); } catch (_) {}
 S.mode = localStorage.getItem('flowpatch.mode') || 'live';
+window.addEventListener('unhandledrejection', (e) => { if (e.reason instanceof Error) toast(e.reason.message, 'error'); });
 initCanvas($('#canvas'));
 initMatrix($('#matrix'));
 connect();
@@ -17,7 +18,7 @@ setMode(S.mode, true);
 setView('canvas');
 
 on('render', () => { renderDevList(); renderProps(); renderChrome(); });
-on('selection', renderProps);
+on('selection', () => { propsDevice = null; renderProps(true); });
 on('view', renderChrome);
 on('toast', ({ msg, level }) => {
   const t = document.createElement('div'); t.className = `toast ${level}`; t.textContent = msg;
@@ -43,6 +44,7 @@ function connect() {
   es.addEventListener('state', (e) => {
     S.net = JSON.parse(e.data);
     for (const d of S.net.devices) {
+      if (!d.tx.length && !d.rx.length && S.design.cache[d.name]) continue;
       S.design.cache[d.name] = { model: d.model, ip: d.ip, tx: d.tx.map(({ num, name }) => ({ num, name })), rx: d.rx.map(({ num, name }) => ({ num, name })) };
     }
     if (S.mode === 'live') syncDesignFromNetwork();
@@ -84,8 +86,9 @@ $('#file-input').addEventListener('change', openFile);
 async function command(c) {
   switch (c) {
     case 'new':
-      if (S.design.objects.length && !confirm('Start a new, empty design? Unsaved changes to this design are lost (the network is not changed).')) return;
+      if ((S.design.pages.some((p) => p.objects.length) || S.design.snapshots.length) && !confirm('Start a new, empty design? Unsaved changes to this design are lost (the network is not changed).')) return;
       { const cache = S.design.cache; loadDesign({ ...newDesign(), cache }); }
+      propsDevice = null;
       if (S.mode === 'live') syncDesignFromNetwork();
       changed(); break;
     case 'open': openDesign(); break;
@@ -122,8 +125,8 @@ function placeAll() {
   const c = viewCenter();
   todo.forEach((d, i) => { const o = addDevice(d.name, c.x + i * 30, c.y + i * 30); });
   S.history.splice(S.history.length - todo.length, todo.length); // collapse into one undo step
-  autoArrange();
   if (S.view !== 'canvas') setView('canvas');
+  autoArrange();
 }
 
 function setMode(m, silent) {
@@ -340,8 +343,10 @@ document.querySelectorAll('[data-annot]').forEach((li) => {
 
 // ---------- properties ----------
 
-function renderProps() {
+function renderProps(force) {
   const el = $('#props');
+  const a = document.activeElement;
+  if (force !== true && el.contains(a) && a.matches('input:not([type=checkbox]):not([type=button]), textarea, select')) return;
   const sel = [...S.sel.objects].map((id) => S.design.objects.find((o) => o.id === id)).filter(Boolean);
   if (S.sel.wire) return void (el.innerHTML = wireProps(S.sel.wire));
   if (sel.length > 1) return void (el.innerHTML = `<p class="muted">${sel.length} objects selected.</p><button class="wide" data-pcmd="del">Remove from design</button>`);
@@ -455,7 +460,7 @@ $('#props').addEventListener('change', (e) => {
     return;
   }
   if (t.dataset.chl) { checkpoint(); setChLabel(t.dataset.dev, t.dataset.chl, Number(t.dataset.num), t.value); }
-  if (t.classList.contains('colpick')) { checkpoint(); setDeviceColor(t.dataset.dev, t.value); renderProps(); }
+  if (t.classList.contains('colpick')) { checkpoint(); setDeviceColor(t.dataset.dev, t.value); renderProps(true); }
 });
 $('#props').addEventListener('input', (e) => {
   const t = e.target;
@@ -519,7 +524,10 @@ function showContextMenu({ x, y, hit, world }) {
     if (bid) items.push(null, [isExpanded(bid) ? `Bundle the ${bundleInfo(bid).keys.length} wires from ${bundleInfo(bid).tx}` : `Show the ${bundleInfo(bid).keys.length} bundled wires separately`, () => toggleBundle(bid)]);
   } else if (hit.kind === 'obj') {
     const o = S.design.objects.find((q) => q.id === hit.id);
-    if (!S.sel.objects.has(o.id)) { S.sel.objects = new Set([o.id]); render(); renderProps(); }
+    if (!S.sel.objects.has(o.id) || S.sel.wire || S.sel.pins.length) {
+      if (!S.sel.objects.has(o.id)) S.sel.objects = new Set([o.id]);
+      S.sel.wire = null; S.sel.pins = []; render(); renderProps(true);
+    }
     if (o.type === 'device') {
       const devs = [...S.sel.objects].map((id) => S.design.objects.find((q) => q.id === id)).filter((q) => q?.type === 'device').map((q) => q.device);
       const lockAll = !devs.every(isLocked);
@@ -786,16 +794,42 @@ function editLabel(o) {
   setTimeout(() => { $('#lbl').focus(); $('#lbl').select(); }, 0);
 }
 
+// Dialogs stack: a dialog opened from another one (or from its OK button) shows on top, and the one below
+// comes back when it closes. Only the top dialog takes keys.
+const modals = [];
 function modal(html, okText, onOk, onCancel) {
   const m = $('#modal');
-  m.innerHTML = `<div class="dialog">${html}<div class="actions"><button data-m="cancel">${okText ? 'Cancel' : 'Close'}</button>${okText ? `<button class="primary" data-m="ok">${esc(okText)}</button>` : ''}</div></div>`;
-  m.hidden = false;
-  let ok = false;
-  const close = () => { m.hidden = true; m.innerHTML = ''; document.removeEventListener('keydown', key, true); if (!ok && onCancel) onCancel(); };
-  const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); e.stopPropagation(); if (onOk && onOk() === false) return; ok = true; close(); } };
+  modals[modals.length - 1]?.node.remove();
+  const tmp = document.createElement('div');
+  tmp.innerHTML = `<div class="dialog">${html}<div class="actions"><button data-m="cancel">${okText ? 'Cancel' : 'Close'}</button>${okText ? `<button class="primary" data-m="ok">${esc(okText)}</button>` : ''}</div></div>`;
+  const me = { node: tmp.firstElementChild, click: null };
+  m.append(me.node); m.hidden = false;
+  let ok = false, done = false;
+  const close = () => {
+    if (done) return; done = true;
+    document.removeEventListener('keydown', key, true);
+    const top = modals[modals.length - 1] === me;
+    modals.splice(modals.indexOf(me), 1);
+    if (top) {
+      me.node.remove();
+      const under = modals[modals.length - 1];
+      if (under) { m.append(under.node); m.onclick = under.click; under.node.querySelector('[data-m="ok"]')?.focus(); }
+      else { m.hidden = true; m.innerHTML = ''; m.onclick = null; }
+    }
+    if (!ok && onCancel) onCancel();
+  };
+  const accept = () => { if (onOk && onOk() === false) return; ok = true; close(); };
+  const key = (e) => {
+    if (modals[modals.length - 1] !== me) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
+    // Enter on a button or link in the dialog presses that button; elsewhere it means OK
+    if (e.key === 'Enter' && !(me.node.contains(e.target) && /^(TEXTAREA|BUTTON|A)$/.test(e.target.tagName))) { e.preventDefault(); e.stopImmediatePropagation(); accept(); }
+  };
+  me.click = (e) => { const b = e.target.closest('[data-m]'); if (!b || !me.node.contains(b)) return; if (b.dataset.m === 'ok') accept(); else close(); };
+  modals.push(me);
   document.addEventListener('keydown', key, true);
-  m.onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b) return; if (b.dataset.m === 'ok') { if (onOk && onOk() === false) return; ok = true; } close(); };
-  m.querySelector('[data-m="ok"]')?.focus();
+  m.onclick = me.click;
+  me.node.querySelector('[data-m="ok"]')?.focus();
 }
 
 // ---------- simulated signal (demo / simulator devices only) ----------
@@ -911,7 +945,7 @@ setConfirmHook((changes, why) => new Promise((resolve) => {
 // ---------- routing snapshots ----------
 /** Current routing of one receive channel: the network in Live mode, the design in Offline mode. */
 function currentRoute(dev, num) {
-  if (S.mode === 'live') { const r = liveRoute(dev, num); return r ? { txDevice: r.txDevice, txChannel: r.txChannel } : null; }
+  if (S.mode === 'live' && netDevice(dev)?.online) { const r = liveRoute(dev, num); return r ? { txDevice: r.txDevice, txChannel: r.txChannel } : null; }
   const r = S.design.routes[rkey(dev, num)]; return r ? { txDevice: r.txDevice, txChannel: r.txChannel } : null;
 }
 function captureRoutes(devices) {
@@ -922,7 +956,7 @@ function captureRoutes(devices) {
 // ---------- routing check: things worth a second look, for devices placed in the design ----------
 // (var and function declarations: renderChrome runs while this module is still loading)
 function chNm(dev, side, num) { return chLabel(dev, side, num) || deviceInfo(dev)[side].find((c) => c.num === num)?.name || `${num}`; }
-var showAcked = false, shownIssues = [];
+var showAcked = showAcked || false, shownIssues = shownIssues || [];
 function routingIssues() {
   const routes = effectiveRoutes(), placed = placedDeviceNames(), out = [];
   const pairs = new Map(), byOutput = new Map(), status = new Map();
@@ -947,6 +981,12 @@ function routingIssues() {
     const ok = `${r.txDevice}\u0001${txc.num}\u0001${rx}`;
     if (!byOutput.has(ok)) byOutput.set(ok, []);
     byOutput.get(ok).push(n);
+  }
+  for (const [k, l] of Object.entries(S.design.wireLocks || {})) {
+    if (routes.has(k)) continue;
+    const [rx, n] = splitKey(k);
+    if (!placed.has(rx)) continue;
+    out.push({ id: `lock|${k}|-`, level: 'error', key: k, text: `Locked wire disconnected: ${chNm(rx, 'rx', n)} on ${rx}`, sub: `Locked to ${l.txChannel} on ${l.txDevice}, now has no source` });
   }
   for (const { r, keys } of status.values()) {
     const [rx, n] = splitKey(keys[0]);
@@ -1005,7 +1045,10 @@ $('#issue-list').addEventListener('click', (e) => {
   const [dev] = splitKey(it.key);
   setView('canvas'); focusDevice(dev);
   if (pageOfDevice(dev) < 0) return;
-  S.sel.objects.clear(); S.sel.wire = it.key; render(); renderProps();
+  S.sel.objects.clear();
+  if (effectiveRoutes().has(it.key)) S.sel.wire = it.key;
+  else { const o = S.design.objects.find((x) => x.type === 'device' && x.device === dev); S.sel.pins = o ? [{ obj: o.id, side: 'rx', num: splitKey(it.key)[1] }] : []; }
+  render(); renderProps(true);
 });
 
 function renderSnapshots() {
@@ -1143,6 +1186,7 @@ function loadDesignText(t) {
   {
     try {
       loadDesign(JSON.parse(t));
+      propsDevice = null;
       if (S.mode === 'live') {
         // Opening a design while live would silently overwrite the network — switch to offline so the user can review & Send.
         S.mode = 'offline'; localStorage.setItem('flowpatch.mode', 'offline'); document.body.classList.add('offline');

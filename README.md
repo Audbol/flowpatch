@@ -48,6 +48,7 @@ node server.js --iface=192.168.1.20 --port=8740
 ```
 
 Then open http://127.0.0.1:8740. Add `--host=0.0.0.0` to reach it from other machines.
+The server only answers requests addressed to an IP address, `localhost`, a single-label name or a local domain (`.local`, `.lan`, `.home.arpa`, `.internal`), and only takes changes from its own page. This stops other websites open in your browser from reaching it. If you reach it under another name, add `--allow-host=<name>` (comma-separated for several).
 
 ## Features
 
@@ -81,7 +82,7 @@ Then open http://127.0.0.1:8740. Add `--host=0.0.0.0` to reach it from other mac
 | **Simulated signal** | In the simulator (and the browser demo), select a simulated device to choose what its outputs play: a varied demo mix, music, speech, a steady tone, pink noise or silence, at a level from −60 to 0 dBFS. Right-click an output to give it its own signal. Inputs wired to an output show the same level, so you can follow a signal through the routing; a tone at 0 dBFS shows clipping. Changing the signal turns the meters on. |
 | **Dark mode** | The theme button cycles **Auto** (follows the system), **Light** and **Dark**. SVG exports and printouts always use the light theme. |
 | **Device settings** | Properties → **Device settings** changes a device's **sample rate** (44.1–192 kHz), **encoding** (16/24/32-bit PCM) and **latency** (0.15–5 ms), after a confirmation that names any connected device running at another sample rate. FlowPatch then waits a few seconds for the device to announce the new value and says whether it did. **Identify** (also in the device's right-click menu) flashes the device's LEDs and its block on the canvas; it works in read-only mode. **Reboot…** restarts the device after a confirmation. Settings and Reboot are disabled for locked devices and in read-only mode. On real Dante hardware these commands are **experimental**: their layouts come from the open-source netaudio project and have not been verified here yet. In the simulator, subscriptions between devices at different sample rates fail, as they would on a real network. Devices and their transmit and receive channels can also be renamed on the network, and FlowPatch offers to re-point existing subscriptions to the new names. |
-| **Read-only mode and diagnostics** | Read-only mode (Network settings, or `--read-only`) blocks all writes to the network. Each device's Properties panel shows control-protocol health: requests, timeouts, round-trip time and the last error. **Export diagnostics…** saves a JSON bundle with the event log and the recent packet capture, which is useful for a bug report against a specific device. |
+| **Read-only mode and diagnostics** | Read-only mode (Network settings, or `--read-only`) blocks all writes to the network (Identify, which only flashes a device's LEDs, still works). Each device's Properties panel shows control-protocol health: requests, timeouts, round-trip time and the last error. **Export diagnostics…** saves a JSON bundle with the event log and the recent packet capture, which is useful for a bug report against a specific device. |
 | **Annotations** | Text labels and group boxes. Moving a group box moves everything inside it. |
 | **Other** | Undo and redo, right-click menus, "Wire 1:1 from…" bulk patching, Arrange, zoom and pan, and an event log. |
 

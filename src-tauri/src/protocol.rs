@@ -173,7 +173,11 @@ pub fn label(b: &[u8], off: u16) -> Option<String> {
     Some(s.to_string())
 }
 
-pub fn parse_channel_count(b: &[u8]) -> (u16, u16) { (u16at(b, 12), u16at(b, 14)) }
+/// Channel counts; None for an error reply or one too short to hold them. Capped like the channel parsers (1024).
+pub fn parse_channel_count(b: &[u8]) -> Option<(u16, u16)> {
+    if b.len() < 16 || !result_ok(result_of(b)) { return None; }
+    Some((u16at(b, 12).min(1024), u16at(b, 14).min(1024)))
+}
 
 #[allow(dead_code)]
 pub fn parse_device_name(b: &[u8]) -> Option<String> { label(b, 10) }
@@ -205,7 +209,8 @@ pub fn parse_friendly(b: &[u8], expected: u16) -> Vec<(u16, String)> {
         let num = match u16at(b, base + 2) { n @ 1..=1024 => n, _ => u16at(b, base) };
         if !(1..=1024).contains(&num) || num <= prev { break; }
         prev = num;
-        if let Some(n) = label(b, u16at(b, base + 4)).or_else(|| label(b, u16at(b, base + 2))) { out.push((num, n)); }
+        // only the name offset: base+2 is the channel number, not a string offset
+        if let Some(n) = label(b, u16at(b, base + 4)) { out.push((num, n)); }
     }
     out
 }
@@ -301,6 +306,6 @@ mod tests {
         let junk = [0x27, 0xff, 0, 5];
         assert!(parse_rx(&junk, 16, "x").is_empty());
         assert!(parse_tx(&junk, 16).is_empty());
-        assert_eq!(parse_channel_count(&junk), (0, 0));
+        assert_eq!(parse_channel_count(&junk), None);
     }
 }

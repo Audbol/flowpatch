@@ -20,6 +20,8 @@ pub enum RData {
 pub struct Record {
     pub name: String,
     pub data: RData,
+    /// 0 = goodbye: the responder withdraws this record
+    pub ttl: u32,
 }
 
 pub fn encode_name(name: &str) -> Vec<u8> {
@@ -65,6 +67,7 @@ fn read_name(b: &[u8], mut off: usize) -> Option<(String, usize)> {
 }
 
 fn u16at(b: &[u8], o: usize) -> Option<u16> { Some(u16::from_be_bytes([*b.get(o)?, *b.get(o + 1)?])) }
+fn u32at(b: &[u8], o: usize) -> Option<u32> { Some(u32::from_be_bytes([*b.get(o)?, *b.get(o + 1)?, *b.get(o + 2)?, *b.get(o + 3)?])) }
 
 /// Parse a response packet into resource records (answers + authority + additional).
 pub fn parse(b: &[u8]) -> Option<Vec<Record>> {
@@ -77,6 +80,7 @@ pub fn parse(b: &[u8]) -> Option<Vec<Record>> {
     for _ in 0..count {
         let (name, next) = read_name(b, off)?;
         let typ = u16at(b, next)?;
+        let ttl = u32at(b, next + 4)?;
         let rdlen = u16at(b, next + 8)? as usize;
         let rd = next + 10;
         if rd + rdlen > b.len() { break; }
@@ -104,7 +108,7 @@ pub fn parse(b: &[u8]) -> Option<Vec<Record>> {
             }
             _ => RData::Other,
         };
-        out.push(Record { name, data });
+        out.push(Record { name, data, ttl });
         off = rd + rdlen;
     }
     Some(out)
@@ -183,5 +187,6 @@ mod tests {
         assert_eq!(r[0].data, RData::Ptr("AMP-1._netaudio-arc._udp.local".into()));
         assert_eq!(r[1].data, RData::Srv { port: 4440, target: "amp.local".into() });
         assert_eq!(r[2].data, RData::A(Ipv4Addr::new(192, 168, 1, 50)));
+        assert_eq!(r[0].ttl, 120);
     }
 }

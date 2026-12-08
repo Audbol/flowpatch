@@ -1,6 +1,6 @@
 [package]
 name = "flowpatch"
-version = "0.10.0"
+version = "0.10.1"
 description = "Object-and-wire Dante routing controller"
 edition = "2021"
 

@@ -1,6 +1,6 @@
 // Tesira-style design canvas: device objects with RX (input) / TX (output) nodes, wires = Dante subscriptions.
 import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken, txKey, splitTxKey, flagName, isFlagRoute, flagRoutes, unflagRoutes } from './state.js';
-import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage } from './state.js';
+import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage, placedDeviceNames, cleanObject } from './state.js';
 
 const W = 240, HEAD = 36, ROW = 17, PAD = 6, GRID = 10;
 const NS = 'http://www.w3.org/2000/svg';
@@ -38,6 +38,8 @@ export function initCanvas(el) {
   svg.addEventListener('drop', onDrop);
   window.addEventListener('keydown', (e) => { if (e.code === 'Space' && !isTyping(e)) { spaceDown = true; svg.classList.add('panning'); } });
   window.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; svg.classList.remove('panning'); } });
+  window.addEventListener('blur', () => { spaceDown = false; svg.classList.remove('panning'); });
+  on('set-view', (v) => { if (v === 'canvas' && fitPending) { fitPending = false; setTimeout(zoomToFit, 0); } });
   on('render', render);
 }
 
@@ -208,7 +210,7 @@ export function connectToFlag(inputs, tk) {
 // ---------- render ----------
 export function render() {
   if (!svg) return;
-  usageCache = null;
+  usageCache = null; infoKey = '';
   const v = S.design.view;
   world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.k})`);
   const routes = effectiveRoutes();
@@ -546,6 +548,7 @@ function onDown(e) {
     render(); emit('selection'); return;
   }
   if (h.kind === 'obj') {
+    const same = !e.shiftKey && !e.ctrlKey && S.sel.objects.has(h.id) && !S.sel.wire && !S.sel.pins.length;
     S.sel.wire = null;
     if (e.shiftKey || e.ctrlKey) {
       S.sel.objects.has(h.id) ? S.sel.objects.delete(h.id) : S.sel.objects.add(h.id);
@@ -558,6 +561,7 @@ function onDown(e) {
     }
     // locked devices stay where they are (selecting them still works)
     drag = { type: 'move', start: p, items: [...moving].map(objById).filter((o) => o && !objLocked(o)).map((o) => ({ o, x: o.x, y: o.y })), moved: false };
+    if (same) return;
     render(); emit('selection'); return;
   }
   // background: a finger pans (a box-select would make the canvas impossible to move on a tablet)
@@ -582,8 +586,8 @@ function togglePinSelection(pin, range) {
   if (range && S.sel.pins.length && S.sel.pins.every(same) && idx < 0) {
     // shift: extend range from the last picked pin on the same side
     const last = S.sel.pins[S.sel.pins.length - 1];
-    const d = deviceInfo(objById(pin.obj).device);
-    const nums = (pin.side === 'rx' ? d.rx : d.tx).map((c) => c.num);
+    const o = objById(pin.obj);
+    const nums = visibleChans(o, deviceInfo(o.device))[pin.side].map((c) => c.num);
     const [a, b] = [nums.indexOf(last.num), nums.indexOf(pin.num)].sort((x, y) => x - y);
     for (let i = a; i <= b; i++) if (!S.sel.pins.some((q) => same(q) && q.num === nums[i])) S.sel.pins.push({ ...pin, num: nums[i] });
     return;
@@ -630,7 +634,8 @@ function onMove(e) {
     drag.cur = p;
     // Tesira-style: a box drawn across a column of nodes selects those nodes (shown live)
     const pins = pinsInBox(drag);
-    const next = pins.length ? [...drag.basePins, ...pins] : drag.basePins;
+    const pk = (q) => `${q.obj}|${q.side}|${q.num}`, base = new Set(drag.basePins.map(pk));
+    const next = pins.length ? [...drag.basePins, ...pins.filter((q) => !base.has(pk(q)))] : drag.basePins;
     if (next.length !== S.sel.pins.length || pins.length) { S.sel.pins = next; render(); } else renderOverlay();
   }
 }
@@ -666,7 +671,9 @@ function onUp(e) {
     if (target) connect(d.fromPins, target, d.asFlag);
     else if (flagTx) connectToFlag(d.fromPins.map((fp) => ({ dev: objById(fp.obj).device, num: fp.num })), flagTx);
     else if (!d.moved || Math.hypot(d.cur.x - d.anchor.x, d.cur.y - d.anchor.y) < 4) {
-      // plain click on a pin = select it
+      // plain click on a pin = select it (if it is the selection already, keep the elements for a double-click)
+      const p = S.sel.pins;
+      if (p.length === 1 && p[0].obj === d.pin.obj && p[0].side === d.pin.side && p[0].num === d.pin.num && !S.sel.objects.size && !S.sel.wire) { renderOverlay(); return; }
       S.sel.pins = [d.pin]; S.sel.objects.clear(); S.sel.wire = null; emit('selection');
     }
     render(); return;
@@ -752,9 +759,10 @@ export function addDevice(name, x, y) {
   checkpoint();
   if (x == null) { const c = viewCenter(); x = c.x - W / 2; y = c.y - 100; }
   const o = { id: uid(), type: 'device', device: name, x: snap(x), y: snap(y) };
+  const elsewhere = placedDeviceNames().has(name);
   S.design.objects.push(o);
   // In offline mode, pull this device's current network routing into the design so nothing is lost.
-  if (S.mode === 'offline') {
+  if (S.mode === 'offline' && !elsewhere) {
     const nd = netDevice(name);
     nd && nd.rx.forEach((c) => { if (c.txDevice && !S.design.routes[rkey(name, c.num)]) S.design.routes[rkey(name, c.num)] = { txDevice: c.txDevice, txChannel: c.txChannel }; });
   }
@@ -794,12 +802,13 @@ export function disconnectPins(pins) {
   const changes = [];
   for (const p of pins) {
     const dev = deviceInfo(objById(p.obj).device);
-    if (p.side === 'rx') changes.push({ rxDevice: dev.name, rxChannel: p.num, txDevice: null, txChannel: null });
+    if (p.side === 'rx') { if (effectiveRoutes().has(rkey(dev.name, p.num))) changes.push({ rxDevice: dev.name, rxChannel: p.num, txDevice: null, txChannel: null }); }
     else {
       const name = dev.tx.find((c) => c.num === p.num)?.name;
       for (const [k, r] of effectiveRoutes()) if (r.txDevice === dev.name && r.txChannel === name) { const [d, n] = splitKey(k); changes.push({ rxDevice: d, rxChannel: n, txDevice: null, txChannel: null }); }
     }
   }
+  if (!changes.length) { emit('toast', { msg: 'Nothing connected there', level: 'info' }); return; }
   applyRoutes(changes);
 }
 
@@ -831,8 +840,11 @@ function centerOn(o) {
   v.x = r.width / 2 - (o.x + s.w / 2) * v.k; v.y = r.height / 2 - (o.y + Math.min(s.h, 300) / 2) * v.k;
 }
 
+let fitPending = false;
 export function zoomToFit() {
   if (!S.design.objects.length) { S.design.view = { x: 60, y: 40, k: 1 }; changed(); return; }
+  const box = svg.getBoundingClientRect();
+  if (!box.width || !box.height) { fitPending = true; return; }
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
   for (const o of S.design.objects) { const s = objSize(o); x1 = Math.min(x1, o.x - 180); y1 = Math.min(y1, o.y); x2 = Math.max(x2, o.x + s.w + 40); y2 = Math.max(y2, o.y + s.h); }
   const r = svg.getBoundingClientRect();
@@ -872,7 +884,7 @@ export function autoArrange() {
   changed(); zoomToFit();
 }
 
-export function selectAll() { S.sel.objects = new Set(S.design.objects.map((o) => o.id)); render(); emit('selection'); }
+export function selectAll() { S.sel.objects = new Set(S.design.objects.map((o) => o.id)); S.sel.wire = null; S.sel.pins = []; render(); emit('selection'); }
 
 /** Jump to a device: switch to the page it is on (if any), select it and center the view on it. */
 export function focusDevice(name) {
@@ -905,8 +917,11 @@ export function pasteClipboard(offset = 30) {
   const sameSpot = items.some((o) => S.design.objects.some((x) => x.x === o.x && x.y === o.y));
   const dx = sameSpot ? offset : 0;
   const ids = new Set();
-  for (const o of fresh) { const n = { ...JSON.parse(JSON.stringify(o)), id: uid(), x: o.x + dx, y: o.y + dx }; S.design.objects.push(n); ids.add(n.id); }
-  clip = JSON.parse(JSON.stringify(fresh.map((o) => ({ ...o, x: o.x + dx, y: o.y + dx }))));
+  for (const o of fresh) {
+    const n = cleanObject({ ...JSON.parse(JSON.stringify(o)), id: uid(), x: o.x + dx, y: o.y + dx });
+    if (n) { S.design.objects.push(n); ids.add(n.id); }
+  }
+  clip = JSON.parse(JSON.stringify(items.map((o) => ({ ...o, x: o.x + dx, y: o.y + dx }))));
   S.sel.objects = ids; S.sel.wire = null; S.sel.pins = [];
   changed(); emit('selection');
   return { pasted: fresh.length, skipped };

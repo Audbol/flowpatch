@@ -1,6 +1,6 @@
 {
   "name": "flowpatch",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Object-and-wire Dante routing controller (Tesira-style canvas) with built-in device simulator",
   "main": "server.js",
   "private": true,
@@ -8,7 +8,7 @@
     "start": "node server.js",
     "sim": "node server.js --sim --no-dante",
     "both": "node server.js --sim",
-    "test": "node test/protocol.test.js && node test/flags.test.mjs",
+    "test": "node test/protocol.test.js && node test/flags.test.mjs && node test/state.test.mjs",
     "tauri": "tauri"
   },
   "engines": { "node": ">=18" },

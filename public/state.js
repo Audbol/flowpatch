@@ -131,8 +131,10 @@ export function deletePage(i) {
   if (S.design.pages.length < 2) return;
   checkpoint();
   S.design.pages.splice(i, 1);
+  if (i < S.design.page) S.design.page--;
   S.design.page = Math.min(S.design.page, S.design.pages.length - 1);
-  S.sel.objects.clear(); changed(); emit('selection');
+  S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
+  changed(); emit('selection'); emit('view');
 }
 export function movePage(i, dir) {
   const j = i + dir; const p = S.design.pages;
@@ -234,20 +236,66 @@ export function computeDiff(lockedOut = []) {
 }
 
 // ---------- undo ----------
-const snap = () => JSON.stringify({ pages: S.design.pages, page: S.design.page, routes: S.design.routes, snapshots: S.design.snapshots, flags: S.design.flags, flagged: S.design.flagged });
+// A step keeps the design as it was before (pages, routing, labels, colours, flags...), the mode it was made in,
+// and for routing changes which inputs went from what to what (delta). Undoing a live step sends back only
+// those inputs, and only where the network still has what the step set: changes made elsewhere since, and
+// offline edits that were discarded by going live, are never pushed to the network.
+const UNDO_KEYS = ['pages', 'page', 'routes', 'snapshots', 'flags', 'flagged', 'chLabels', 'colors', 'colorWires', 'bundleWires', 'ackIssues'];
+function snap() {
+  const d = {};
+  for (const k of UNDO_KEYS) if (S.design[k] !== undefined) d[k] = S.design[k];
+  return { d: JSON.parse(JSON.stringify(d)), mode: S.mode, delta: null };
+}
 export function checkpoint() {
   S.history.push(snap()); if (S.history.length > 200) S.history.shift();
   S.future = [];
 }
-export async function undo() {
-  if (!S.history.length) return;
-  if (!(await confirmRestore(S.history[S.history.length - 1]))) return;
-  S.future.push(snap()); restore(S.history.pop());
+const sameRoute = (x, y) => (x?.txDevice || null) === (y?.txDevice || null) && (x?.txChannel || null) === (y?.txChannel || null);
+/** The routing of one input as the step saw it: the network for online devices in Live mode, else the design. */
+function routeNow(k) {
+  const [dev, num] = splitKey(k);
+  const r = S.mode === 'live' && netDevice(dev)?.online ? liveRoute(dev, num) : S.design.routes[k];
+  return r ? { txDevice: r.txDevice, txChannel: r.txChannel } : null;
 }
-export async function redo() {
-  if (!S.future.length) return;
-  if (!(await confirmRestore(S.future[S.future.length - 1]))) return;
-  S.history.push(snap()); restore(S.future.pop());
+export async function undo() { return step(S.history, S.future, 'undo'); }
+export async function redo() { return step(S.future, S.history, 'redo'); }
+async function step(from, to, dir) {
+  if (!from.length) return;
+  const e = from[from.length - 1];
+  const plan = routePlan(e, dir);
+  if (plan.send.length && needsConfirm() && !(await confirmHook(plan.send, 'undo'))) return;
+  if (from[from.length - 1] !== e) return; // history changed while the confirmation was open
+  from.pop();
+  to.push({ ...snap(), mode: e.mode, delta: e.delta });
+  restore(e, plan);
+}
+/** What undoing (or redoing) step e does to routing: the design's new route table, and what to send (Live). */
+function routePlan(e, dir) {
+  const cur = S.design.routes;
+  const next = { ...cur };
+  if (S.mode === 'offline' && e.mode === 'offline') { // design-only editing: the whole table
+    for (const k of Object.keys(next)) delete next[k];
+    Object.assign(next, e.d.routes || {});
+  } else if (e.delta && (S.mode === 'offline' || e.mode === 'live')) {
+    for (const { k, a, b } of e.delta) {
+      const [was, want] = dir === 'undo' ? [b, a] : [a, b];
+      if (!sameRoute(routeNow(k), was)) continue; // changed since: leave it alone
+      if (want) next[k] = { txDevice: want.txDevice, txChannel: want.txChannel }; else delete next[k];
+    }
+  }
+  // locked devices and locked wires keep their routing
+  for (const k of new Set([...Object.keys(cur), ...Object.keys(next)])) {
+    const [dev, num] = splitKey(k);
+    if (!isLocked(dev) && !lockBreakBy({ rxDevice: dev, rxChannel: num, txDevice: next[k]?.txDevice, txChannel: next[k]?.txChannel })) continue;
+    if (cur[k]) next[k] = cur[k]; else delete next[k];
+  }
+  let send = S.mode === 'live' ? routeDiff(cur, next).filter((c) => netDevice(c.rxDevice)?.online) : [];
+  if (send.length && S.net.readOnly) {
+    toast(READ_ONLY_MSG, 'error');
+    for (const c of send) { const k = rkey(c.rxDevice, c.rxChannel); if (cur[k]) next[k] = cur[k]; else delete next[k]; }
+    send = [];
+  }
+  return { routes: next, send };
 }
 /** Routing changes between two route tables. */
 function routeDiff(prev, next) {
@@ -261,29 +309,30 @@ function routeDiff(prev, next) {
   }
   return changes;
 }
-/** In confirmation mode, an undo/redo that would change live routing asks first. */
-async function confirmRestore(s) {
-  if (!needsConfirm()) return true;
-  const changes = routeDiff(S.design.routes, JSON.parse(s).routes).filter((c) => netDevice(c.rxDevice)?.online && !isLocked(c.rxDevice) && !lockBreakBy(c));
-  return !changes.length || (await confirmHook(changes, 'undo'));
-}
-function restore(s) {
-  const prev = S.design.routes;
-  const v = JSON.parse(s);
-  for (const k of new Set([...Object.keys(prev), ...Object.keys(v.routes)])) {
-    const [dev, num] = splitKey(k);
-    if (!isLocked(dev) && !lockBreakBy({ rxDevice: dev, rxChannel: num, txDevice: v.routes[k]?.txDevice, txChannel: v.routes[k]?.txChannel })) continue;
-    if (prev[k]) v.routes[k] = prev[k]; else delete v.routes[k];
+function restore(e, plan) {
+  const v = e.d, d = S.design;
+  // locked device blocks stay where they are, and stay placed
+  const held = new Map();
+  for (const p of d.pages) for (const o of p.objects) if (objLocked(o)) held.set(o.id, { o, page: p.id });
+  for (const p of v.pages) {
+    p.objects = p.objects.map((o) => (held.has(o.id) ? held.get(o.id).o : o));
+    for (const { o, page } of held.values()) {
+      if (page === p.id && !p.objects.some((x) => x.type === 'device' && x.device === o.device)) p.objects.push(o);
+    }
   }
-  S.design.pages = v.pages; S.design.page = Math.min(v.page, v.pages.length - 1); S.design.routes = v.routes; S.design.snapshots = v.snapshots || [];
-  S.design.flags = v.flags || {}; S.design.flagged = v.flagged || {};
-  if (S.mode === 'live') {
-    // push any routing difference the undo introduced back to the network
-    const changes = routeDiff(prev, v.routes);
-    if (changes.length) sendChanges(changes);
+  for (const k of UNDO_KEYS) if (k !== 'routes' && k !== 'colors') { if (v[k] === undefined) delete d[k]; else d[k] = v[k]; }
+  d.page = Math.min(Math.max(0, v.page || 0), d.pages.length - 1);
+  d.snapshots ||= []; d.flags ||= {}; d.flagged ||= {}; d.chLabels ||= {};
+  d.colors = { ...d.colors, ...(v.colors || {}) }; // colours given since keep theirs (they are assigned on first draw)
+  d.routes = plan.routes;
+  if (plan.send.length) {
+    sendChanges(plan.send).then((r) => {
+      const bad = (r.results || []).filter((x) => !x.ok);
+      if (bad.length) toast(`${bad.length} routing change(s) failed: ${bad[0].error || 'see event log'}`, 'error');
+    });
   }
-  S.sel.objects.clear(); S.sel.wire = null;
-  changed();
+  S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
+  changed(); emit('selection'); emit('view');
 }
 
 // ---------- routing ----------
@@ -306,7 +355,13 @@ export async function applyRoutes(changes, { record = true, confirmed = false, a
     const live = changes.filter((c) => netDevice(c.rxDevice)?.online);
     if (live.length && !(await confirmHook(live, 'route'))) { emit('render'); return false; }
   }
-  if (record) checkpoint();
+  if (record) {
+    checkpoint();
+    S.history[S.history.length - 1].delta = changes.map((c) => {
+      const k = rkey(c.rxDevice, c.rxChannel);
+      return { k, a: routeNow(k), b: c.txDevice ? { txDevice: c.txDevice, txChannel: c.txChannel } : null };
+    });
+  }
   for (const c of changes) {
     const k = rkey(c.rxDevice, c.rxChannel);
     if (c.txDevice) S.design.routes[k] = { txDevice: c.txDevice, txChannel: c.txChannel };
@@ -334,12 +389,24 @@ export async function api(path, body) {
   return j;
 }
 
-/** After a device is renamed on the network, carry the design along: objects, routes, cache. */
+/** Undo steps refer to devices and channels by name: renames rewrite them too. */
+function renameInHistory(fn, reKey, reRoute) {
+  for (const e of [...S.history, ...S.future]) {
+    fn(e.d);
+    if (e.delta) e.delta = e.delta.map(({ k, a, b }) => ({ k: reKey(k), a: a && reRoute(a), b: b && reRoute(b) }));
+  }
+}
+
+/** After a device is renamed on the network, carry the design along: objects, routes, cache, undo history. */
 export function renameDeviceInDesign(oldName, newName) {
-  const d = S.design;
-  for (const p of d.pages || [{ objects: d.objects }]) for (const o of p.objects) if (o.type === 'device' && o.device === oldName) o.device = newName;
+  renameDeviceIn(S.design, oldName, newName);
+  const reKey = (k) => { const [dev, num] = splitKey(k); return dev === oldName ? rkey(newName, num) : k; };
+  renameInHistory((d) => renameDeviceIn(d, oldName, newName), reKey, (r) => (r.txDevice === oldName ? { ...r, txDevice: newName } : r));
+}
+function renameDeviceIn(d, oldName, newName) {
+  for (const p of d.pages || []) for (const o of p.objects) if (o.type === 'device' && o.device === oldName) o.device = newName;
   const routes = {};
-  for (const [k, r] of Object.entries(d.routes)) {
+  for (const [k, r] of Object.entries(d.routes || {})) {
     const [dev, num] = splitKey(k);
     routes[rkey(dev === oldName ? newName : dev, num)] = r.txDevice === oldName ? { ...r, txDevice: newName } : r;
   }
@@ -357,7 +424,7 @@ export function renameDeviceInDesign(oldName, newName) {
   for (const [tk, name] of Object.entries(d.flags || {})) fl[reTx(tk)] = name;
   for (const [k, tk] of Object.entries(d.flagged || {})) { const [dev, num] = splitKey(k); fd[rkey(dev === oldName ? newName : dev, num)] = reTx(tk); }
   d.flags = fl; d.flagged = fd;
-  if (d.cache[oldName]) { d.cache[newName] = d.cache[oldName]; delete d.cache[oldName]; }
+  if (d.cache?.[oldName]) { d.cache[newName] = d.cache[oldName]; delete d.cache[oldName]; }
   for (const snap of d.snapshots || []) {
     const sr = {};
     for (const [k, r] of Object.entries(snap.routes)) {
@@ -369,11 +436,18 @@ export function renameDeviceInDesign(oldName, newName) {
   }
 }
 
-/** After a transmit channel is renamed, point design routes at the new name. */
+/** After a transmit channel is renamed, point design routes (and snapshots, locks, flags, undo history) at the new name. */
 export function renameTxChannelInDesign(device, oldName, newName) {
-  for (const r of Object.values(S.design.routes)) if (r.txDevice === device && r.txChannel === oldName) r.txChannel = newName;
-  for (const l of Object.values(S.design.wireLocks || {})) if (l.txDevice === device && l.txChannel === oldName) l.txChannel = newName;
-  const from = txKey(device, oldName), to = txKey(device, newName), d = S.design;
+  renameTxIn(S.design, device, oldName, newName);
+  renameInHistory((d) => renameTxIn(d, device, oldName, newName), (k) => k,
+    (r) => (r.txDevice === device && r.txChannel === oldName ? { ...r, txChannel: newName } : r));
+}
+function renameTxIn(d, device, oldName, newName) {
+  const fix = (r) => { if (r && r.txDevice === device && r.txChannel === oldName) r.txChannel = newName; };
+  Object.values(d.routes || {}).forEach(fix);
+  Object.values(d.wireLocks || {}).forEach(fix);
+  for (const sn of d.snapshots || []) Object.values(sn.routes || {}).forEach(fix);
+  const from = txKey(device, oldName), to = txKey(device, newName);
   if (d.flags?.[from] !== undefined) { d.flags[to] = d.flags[from]; delete d.flags[from]; }
   for (const k of Object.keys(d.flagged || {})) if (d.flagged[k] === from) d.flagged[k] = to;
 }
@@ -447,20 +521,76 @@ export function loadDesign(obj) {
     o.page = 0;
   }
   delete o.objects; delete o.view;
+  cleanDesign(o);
   const d = newDesign();
   for (const k of Object.keys(d)) if (o[k] === undefined) o[k] = d[k];
   o.version = 2;
   o.page = Math.min(Math.max(0, o.page || 0), o.pages.length - 1);
-  o.snapshots ||= [];
-  o.locks ||= {};
-  o.wireLocks ||= {};
-  o.chLabels ||= {};
-  o.colors ||= {};
-  o.flags ||= {};
-  o.flagged ||= {};
   S.design = withPageAccessors(o);
   S.history = []; S.future = [];
   S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
+}
+
+// A design file (or the saved copy in the browser) can hold anything: keep only values of the expected kind,
+// so nothing from a file can end up as markup or break drawing.
+const HEX = /^#[0-9a-f]{6}$/i;
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const numOr = (v, def) => (typeof v === 'number' && Number.isFinite(v) ? v : def);
+const strOr = (v, def = '') => (typeof v === 'string' ? v : def);
+const isRoute = (r) => isObj(r) && typeof r.txDevice === 'string' && typeof r.txChannel === 'string';
+const cleanRoute = (r) => ({ txDevice: r.txDevice, txChannel: r.txChannel });
+const isRKey = (k) => /^[^\u0001]+\u0001\d+$/.test(k);
+function cleanMap(m, keep, fix = (v) => v) {
+  const out = {};
+  if (isObj(m)) for (const [k, v] of Object.entries(m)) if (keep(v, k)) out[k] = fix(v);
+  return out;
+}
+/** One canvas object (also used for pasted objects). Returns null if it is not one. */
+export function cleanObject(o, ids = new Set()) {
+  if (!isObj(o) || !['device', 'text', 'group'].includes(o.type)) return null;
+  if (o.type === 'device' && (typeof o.device !== 'string' || !o.device)) return null;
+  let id = typeof o.id === 'string' && /^[\w-]{1,40}$/.test(o.id) ? o.id : uid();
+  while (ids.has(id)) id = uid();
+  ids.add(id);
+  const c = { ...o, id, x: numOr(o.x, 0), y: numOr(o.y, 0) };
+  if (o.type === 'text') { c.text = strOr(o.text, String(o.text ?? '')); c.size = Math.min(96, Math.max(8, numOr(o.size, 16))); }
+  if (o.type === 'group') { c.label = strOr(o.label, 'Group'); c.w = Math.max(120, numOr(o.w, 560)); c.h = Math.max(60, numOr(o.h, 360)); }
+  if (o.type === 'device') {
+    if (o.label != null) c.label = strOr(o.label, String(o.label));
+    if (c.show !== 'used' && c.show !== 'all') delete c.show;
+    if (c.wires !== 'labels' && c.wires !== 'lines') delete c.wires;
+  }
+  if ('color' in c && !HEX.test(c.color)) delete c.color;
+  return c;
+}
+function cleanDesign(o) {
+  const ids = new Set(), pageIds = new Set();
+  o.pages = (Array.isArray(o.pages) ? o.pages : []).filter(isObj).map((p, i) => {
+    let id = typeof p.id === 'string' && /^[\w-]{1,40}$/.test(p.id) && !pageIds.has(p.id) ? p.id : uid();
+    pageIds.add(id);
+    const v = isObj(p.view) ? p.view : {};
+    return { ...p, id, name: strOr(p.name, `Page ${i + 1}`), objects: (Array.isArray(p.objects) ? p.objects : []).map((x) => cleanObject(x, ids)).filter(Boolean),
+      view: { x: numOr(v.x, 60), y: numOr(v.y, 40), k: Math.min(3, Math.max(0.15, numOr(v.k, 1))) } };
+  });
+  if (!o.pages.length) o.pages = [newPage('Page 1')];
+  o.page = Math.trunc(numOr(o.page, 0));
+  o.name = strOr(o.name, 'Untitled design');
+  o.routes = cleanMap(o.routes, (r, k) => isRKey(k) && isRoute(r), cleanRoute);
+  o.wireLocks = cleanMap(o.wireLocks, (r, k) => isRKey(k) && isRoute(r), cleanRoute);
+  o.locks = cleanMap(o.locks, (v) => v === true);
+  o.colors = cleanMap(o.colors, (v) => typeof v === 'string' && HEX.test(v));
+  o.flags = cleanMap(o.flags, (v, k) => typeof v === 'string' && k.includes('\u0001'));
+  o.flagged = cleanMap(o.flagged, (v, k) => typeof v === 'string' && isRKey(k));
+  o.ackIssues = cleanMap(o.ackIssues, (v) => v === true);
+  o.chLabels = cleanMap(o.chLabels, isObj, (m) => ({ rx: cleanMap(m.rx, (v) => typeof v === 'string'), tx: cleanMap(m.tx, (v) => typeof v === 'string') }));
+  const chans = (a) => (Array.isArray(a) ? a : []).filter((c) => isObj(c) && Number.isInteger(c.num)).map((c) => ({ num: c.num, name: strOr(c.name, String(c.num)) }));
+  o.cache = cleanMap(o.cache, isObj, (c) => ({ model: strOr(c.model), ip: strOr(c.ip), tx: chans(c.tx), rx: chans(c.rx) }));
+  o.snapshots = (Array.isArray(o.snapshots) ? o.snapshots : []).filter(isObj).map((sn, i) => ({
+    id: typeof sn.id === 'string' && /^[\w-]{1,40}$/.test(sn.id) ? sn.id : uid(), name: strOr(sn.name, `Snapshot ${i + 1}`), created: numOr(sn.created, 0),
+    devices: (Array.isArray(sn.devices) ? sn.devices : []).filter((n) => typeof n === 'string'),
+    routes: cleanMap(sn.routes, (r, k) => isRKey(k) && (r === null || isRoute(r)), (r) => r && cleanRoute(r)),
+  }));
+  for (const k of ['colorWires', 'bundleWires']) if (typeof o[k] !== 'boolean') delete o[k];
 }
 
 export function toast(msg, level = 'info') { emit('toast', { msg, level }); }

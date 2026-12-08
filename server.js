@@ -5,6 +5,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const net = require('net');
 const { DanteDriver } = require('./lib/dante-driver');
 const { SimDriver } = require('./lib/sim-driver');
 const { ipv4Interfaces } = require('./lib/mdns');
@@ -17,6 +18,8 @@ const PORT = Number(opt('port', process.env.PORT || 8740));
 const HOST = opt('host', '127.0.0.1');
 const PUBLIC = path.join(__dirname, 'public');
 const READ_ONLY = flag('read-only');
+// Extra host names the UI may be reached under (see allowedHost), e.g. --allow-host=flowpatch.example.com
+const ALLOWED_HOSTS = opt('allow-host', '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
 const { checkDeviceName, checkChannelName } = require('./lib/dante-protocol');
 const writable = () => { if (READ_ONLY) throw new Error('Read-only mode is on: FlowPatch will not change the network.'); };
 
@@ -54,13 +57,18 @@ drivers.forEach((d) => { d.on('change', () => { scheduleState(); drivers.forEach
 // ---------- SSE ----------
 function broadcast(event, data) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of clients) res.write(msg);
+  for (const res of clients) {
+    if (res.writableLength > 8e6) { clients.delete(res); res.destroy(); continue; } // a client that stopped reading
+    res.write(msg);
+  }
 }
 setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 20000);
 
 // ---------- commands ----------
 async function doRoute({ rxDevice, rxChannel, txDevice, txChannel }) {
   writable();
+  if (typeof rxDevice !== 'string' || !Number.isInteger(Number(rxChannel)) || Number(rxChannel) < 1) throw new Error('Bad routing change: rxDevice and rxChannel are required');
+  if (!txDevice !== !txChannel) throw new Error(`Bad routing change for ${rxDevice} rx ${rxChannel}: give both txDevice and txChannel, or neither to clear`);
   const drv = ownerOf(rxDevice);
   if (!drv) throw new Error(`Receiver ${rxDevice} not found on network`);
   if (txDevice && txChannel) {
@@ -97,6 +105,8 @@ const routes = {
   },
   'POST /api/rename-channel': async (b) => {
     writable(); checkChannelName(b.name);
+    if (b.side !== 'rx' && b.side !== 'tx') throw new Error('side must be rx or tx');
+    if (!Number.isInteger(Number(b.num)) || Number(b.num) < 1) throw new Error('Bad channel number');
     const drv = ownerOf(b.device); if (!drv) throw new Error(`${b.device} not found on network`);
     await drv.renameChannel(b.device, b.side, Number(b.num), b.name); log('info', `Renamed ${b.device} ${b.side} ${b.num} -> ${b.name}`); return { ok: true };
   },
@@ -140,13 +150,38 @@ const routes = {
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
-const server = http.createServer(async (req, res) => {
+/** DNS rebinding guard: the Host must be an IP address, localhost, a one-word or local-network name (.local, .lan,
+ *  .home.arpa, .internal) or a name given with --allow-host. A page on another site that rebinds its own name to
+ *  this machine is refused. */
+function allowedHost(req) {
+  const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1');
+  return !h || net.isIP(h) > 0 || h === 'localhost' || !h.includes('.') || /\.(local|lan|home\.arpa|internal)$/.test(h) || ALLOWED_HOSTS.includes(h);
+}
+/** Cross-site guard for commands: only this server's own pages may call them (browsers send Origin on cross-site
+ *  requests; JSON must be declared, which a cross-site form or no-cors fetch cannot do without a preflight). */
+function sameSite(req) {
+  const o = req.headers.origin;
+  if (o !== undefined) { try { if (new URL(o).host.toLowerCase() !== String(req.headers.host || '').toLowerCase()) return false; } catch (_) { return false; } }
+  return /^application\/json\b/i.test(req.headers['content-type'] || '');
+}
+
+const server = http.createServer((req, res) => {
+  try { handle(req, res); } catch (e) {
+    if (!res.headersSent) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('bad request'); } else res.destroy();
+  }
+});
+function handle(req, res) {
+  if (!allowedHost(req)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    return res.end(`FlowPatch refuses requests for the host name "${req.headers.host}". If that is how you reach this computer, start FlowPatch with --allow-host=<name>.`);
+  }
   const url = new URL(req.url, 'http://x');
   // Level meters, pushed about 25 times a second while a client has meters on (only when they changed)
   if (url.pathname === '/api/meters/stream') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     let last = '', quiet = 0;
     const tick = setInterval(() => {
+      if (res.writableLength > 1e6) return; // the client is not keeping up: skip frames rather than queue them
       const s = JSON.stringify(Object.assign({}, ...drivers.map((d) => (d.meters ? d.meters() : {}))));
       if (s !== last) { last = s; quiet = 0; res.write(`event: meters\ndata: ${s}\n\n`); }
       else if (++quiet % 400 === 0) res.write(': ping\n\n');
@@ -164,10 +199,15 @@ const server = http.createServer(async (req, res) => {
   }
   const handler = routes[`${req.method} ${url.pathname}`];
   if (handler) {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 5e6) req.destroy(); });
+    if (req.method !== 'GET' && !sameSite(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Refused: commands are only accepted from FlowPatch itself' }));
+    }
+    const chunks = []; let size = 0;
+    req.on('data', (c) => { chunks.push(c); size += c.length; if (size > 5e6) req.destroy(); });
     req.on('end', async () => {
       try {
+        const body = Buffer.concat(chunks).toString('utf8'); // decode once: a character can be split across chunks
         const out = await handler(body ? JSON.parse(body) : {});
         res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(out));
       } catch (e) {
@@ -176,14 +216,16 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
-  let p = path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)));
-  if (!p.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
+  let rel;
+  try { rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname); } catch (_) { res.writeHead(400); return res.end(); }
+  const p = path.normalize(path.join(PUBLIC, rel));
+  if (!p.startsWith(PUBLIC + path.sep) || rel.includes('\0')) { res.writeHead(403); return res.end(); }
   fs.readFile(p, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(data);
   });
-});
+}
 
 server.listen(PORT, HOST, () => {
   log('info', `FlowPatch running at http://${HOST}:${PORT}  (drivers: ${drivers.map((d) => d.id).join(', ')})`);

@@ -1,4 +1,4 @@
-# FlowPatch 0.10.0: real Dante network test
+# FlowPatch 0.10.1: real Dante network test
 
 The Dante control code has so far only been tested against simulated devices and synthetic packets.
 This test checks it against real hardware, step by step, from safest to riskiest.
@@ -8,7 +8,7 @@ Write down how the devices are patched first (a screenshot of Dante Controller i
 
 ## Before you start
 
-1. Install `FlowPatch_0.10.0_x64-setup.exe`.
+1. Install `FlowPatch_0.10.1_x64-setup.exe`.
 2. Connect the PC to the Dante network (primary network port). Dante Controller can stay open alongside it.
 3. Start FlowPatch. If Windows Firewall asks, choose **Allow** for private networks. Without that, discovery and control replies are blocked.
 4. A fresh install starts in **read-only mode** (orange READ-ONLY badge in the toolbar). FlowPatch will only watch the network until you turn that off.
@@ -86,7 +86,7 @@ Do this on a device whose name nothing depends on, and note its original name.
 |---|---|---|
 | 3.1 | Properties → ✎ on one **receive** channel, rename it | The new name shows in FlowPatch and in Dante Controller |
 | 3.2 | ✎ on one **transmit** channel that feeds something | The new name shows. FlowPatch offers to re-point the receivers, and audio keeps flowing. |
-| 3.3 | **Rename device on network…** | The device reappears under its new name. Subscriptions from it are re-pointed. |
+| 3.3 | **Rename device on network…** | The device reappears under its new name, with no offline copy left under the old name. Subscriptions from it are re-pointed. |
 | 3.4 | Rename everything back | Names match your notes |
 
 If a device refuses, the event log shows the reply code, e.g. `device answered 0x…`. That code is exactly what's needed to fix it.
