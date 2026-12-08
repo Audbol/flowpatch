@@ -330,6 +330,27 @@ button.conn.clock { cursor: pointer; border: 0; font: inherit; }
 /* coloured wires keep their colour when a device is selected; incoming ones are dashed */
 .wire.colored.sel-in .line { stroke-dasharray: 7 3; }
 .wire.sel-other { opacity: .25; }
+/* bundles: many wires between two devices share one trunk */
+.bundle { cursor: pointer; }
+.bundle .hit { fill: none; stroke: transparent; stroke-linejoin: round; }
+.bundle .trunk { fill: none; stroke: var(--wire); stroke-opacity: .5; stroke-linejoin: round; stroke-linecap: round; transition: stroke-opacity .12s; }
+.bundle.colored .trunk { stroke: var(--wc); }
+.bundle.st-warn .trunk { stroke: var(--warn); } .bundle.st-error .trunk { stroke: var(--err); } .bundle.st-pending .trunk { stroke: var(--pend); } .bundle.st-offline .trunk { stroke: #9aa3ad; }
+.bundle:hover .trunk { stroke-opacity: .8; }
+.bundle.sel-out:not(.colored) .trunk { stroke: var(--out, #e8740c); } .bundle.sel-in:not(.colored) .trunk { stroke: var(--in, #1a9a8a); }
+.bundle.sel-other, .bcount.sel-other { opacity: .25; }
+.wire.fan .line { stroke-width: 1.1; }
+.bcount { cursor: pointer; }
+.bcount rect { fill: var(--card); stroke: var(--wc, var(--wire)); stroke-width: 1.4; }
+.bcount text { font-size: 10.5px; font-weight: 600; text-anchor: middle; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.bcount.st-warn rect, .bcount.st-pending rect { stroke: var(--warn); } .bcount.st-error rect { stroke: var(--err); }
+.bcount.open rect { stroke-dasharray: 3 2; }
+.bcount:hover rect { stroke-width: 2.2; }
+/* tracing: the hovered node's wires are drawn whole on top; the rest fade */
+#l-wires { transition: opacity .12s; }
+#l-wires.tracing { opacity: .3; }
+.wire.trace { pointer-events: none; }
+.wire.trace .line { stroke-width: 2.6; stroke-dasharray: none; }
 .wire-info { position: fixed; z-index: 60; pointer-events: none; max-width: 340px; background: var(--card, #fff); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 8px 10px; font-size: 12px; }
 .wire-info .wi-flow { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .wire-info .wi-end { display: flex; flex-direction: column; min-width: 0; }

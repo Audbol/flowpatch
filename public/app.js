@@ -1,6 +1,6 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
 import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor } from './state.js';
-import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
+import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
 const $ = (s) => document.querySelector(s);
@@ -492,11 +492,20 @@ function showContextMenu({ x, y, hit, world }) {
       items.push([`∿ Simulated signal${nums.length > 1 ? ` on ${nums.length} outputs` : ''}…`, () => signalDialog(po.device, nums)]);
     }
     items.push([pins.length > 1 ? `Disconnect ${pins.length} nodes` : (hit.side === 'rx' ? 'Disconnect input' : 'Disconnect all wires from output'), () => disconnectPins(pins)]);
+  } else if (hit.kind === 'bundle') {
+    const b = bundleInfo(hit.bundle); if (!b) return;
+    const n = b.keys.length;
+    items.push([isExpanded(hit.bundle) ? `Bundle these ${n} wires` : `Show the ${n} wires separately`, () => toggleBundle(hit.bundle)]);
+    items.push(...wireLockItems(b.keys));
+    const free = b.keys.filter((k) => !wireLock(...splitKey(k)));
+    items.push([`Disconnect ${free.length === n ? `all ${n} wires` : `${free.length} unlocked wires`}`, () => applyRoutes(free.map((k) => { const [d, num] = splitKey(k); return { rxDevice: d, rxChannel: num, txDevice: null, txChannel: null }; })), free.length > 0]);
   } else if (hit.kind === 'wire') {
     S.sel.wire = hit.key; render();
     const [wd, wn] = splitKey(hit.key), locked = !!wireLock(wd, wn);
     items.push([locked ? '🔓 Unlock wire' : '🔒 Lock wire', () => { setWireLocked([hit.key], !locked); renderProps(); }]);
     items.push([locked ? 'Delete wire (unlock it first)' : 'Delete wire', () => deleteSelection(), !locked]);
+    const bid = bundleOfWire(hit.key);
+    if (bid) items.push(null, [isExpanded(bid) ? `Bundle the ${bundleInfo(bid).keys.length} wires from ${bundleInfo(bid).tx}` : `Show the ${bundleInfo(bid).keys.length} bundled wires separately`, () => toggleBundle(bid)]);
   } else if (hit.kind === 'obj') {
     const o = S.design.objects.find((q) => q.id === hit.id);
     if (!S.sel.objects.has(o.id)) { S.sel.objects = new Set([o.id]); render(); renderProps(); }
@@ -568,7 +577,8 @@ function showMoreMenu() {
     ['Copy  (Ctrl+C)', doCopy, has], ['Paste  (Ctrl+V)', doPaste], ['Duplicate  (Ctrl+D)', () => doPaste(duplicateSelection()), has], null,
     ...alignItems(), null,
     [S.design.colorWires === false ? 'Colour wires by source device' : 'Plain wire colour (status only)', () => { checkpoint(); S.design.colorWires = S.design.colorWires === false; changed(); }],
-    ['Shuffle device colours', () => { checkpoint(); S.design.colors = {}; changed(); }], null,
+    ['Shuffle device colours', () => { checkpoint(); S.design.colors = {}; changed(); }],
+    [bundlesOn() ? 'Draw every wire separately' : 'Bundle wires between the same devices', () => { checkpoint(); S.design.bundleWires = !bundlesOn(); changed(); }], null,
     ['New page', addPage], ['Export page as SVG…', exportSVG], ['Print page…  (Ctrl+P)', printPage],
   ], r.left, r.bottom + 4);
 }

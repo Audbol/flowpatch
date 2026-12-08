@@ -19,10 +19,10 @@ export function initCanvas(el) {
     </defs>
     <g id="world">
       <rect id="bg" x="-50000" y="-50000" width="100000" height="100000" fill="url(#grid)"/>
-      <g id="l-groups"></g><g id="l-wires"></g><g id="l-objects"></g><g id="l-overlay"></g>
+      <g id="l-groups"></g><g id="l-wires"></g><g id="l-trace"></g><g id="l-objects"></g><g id="l-overlay"></g>
     </g>`;
   world = svg.querySelector('#world');
-  layers = { groups: svg.querySelector('#l-groups'), wires: svg.querySelector('#l-wires'), objects: svg.querySelector('#l-objects'), overlay: svg.querySelector('#l-overlay') };
+  layers = { groups: svg.querySelector('#l-groups'), wires: svg.querySelector('#l-wires'), trace: svg.querySelector('#l-trace'), objects: svg.querySelector('#l-objects'), overlay: svg.querySelector('#l-overlay') };
 
   // Pointer events cover mouse, touch (tablets, Android, Pi touchscreens) and pen.
   svg.addEventListener('pointerdown', onPointerDown);
@@ -105,6 +105,33 @@ function wirePath(a, b, stagger) {
   return `M${a.x} ${a.y}H${out}V${ym}H${inn}V${b.y}H${b.x}`;
 }
 
+// ---------- wire bundles ----------
+// Many wires between the same two devices are drawn as one thick trunk with a channel count, fanning out to
+// each node at both ends. Click a trunk to show its wires separately (click the count badge to bundle them again).
+// Hovering a node or a fanned wire traces its full route and fades the other wires.
+export const BUNDLE_MIN = 4;
+export const bundlesOn = () => S.design.bundleWires !== false;
+const expanded = new Set();          // bundle ids drawn as separate wires (this session only)
+let bundleMap = new Map();           // bundle id -> { tx, rx, keys }
+let geom = new Map();                // route key -> { a, b } of every wire drawn as a line
+const bundleId = (tx, rx) => `${tx}\u0001${rx}`;
+export const bundleInfo = (id) => bundleMap.get(id) || null;
+export const bundleOfWire = (k) => [...bundleMap.entries()].find(([, b]) => b.keys.includes(k))?.[0] || null;
+export const isExpanded = (id) => expanded.has(id);
+export function toggleBundle(id, open = !expanded.has(id)) { if (open) expanded.add(id); else expanded.delete(id); render(); }
+const STATE_RANK = { error: 5, offline: 4, pending: 3, warn: 2, ok: 1, none: 0 };
+function fanOut(a, p, c) { return `M${a.x} ${a.y}H${a.x + 12}C${a.x + 12 + c * 0.55} ${a.y} ${p.x - c * 0.55} ${p.y} ${p.x} ${p.y}`; }
+function fanIn(q, b, c) { return `M${q.x} ${q.y}C${q.x + c * 0.55} ${q.y} ${b.x - 12 - c * 0.55} ${b.y} ${b.x - 12} ${b.y}H${b.x}`; }
+function trunkPath(p, q, below) {
+  if (q.x - p.x > 30) { const xm = Math.round((p.x + q.x) / 2); return { d: `M${p.x} ${p.y}H${xm}V${q.y}H${q.x}`, mid: { x: xm, y: (p.y + q.y) / 2 } }; }
+  const out = p.x + 24, inn = q.x - 24;
+  return { d: `M${p.x} ${p.y}H${out}V${below}H${inn}V${q.y}H${q.x}`, mid: { x: (out + inn) / 2, y: below } };
+}
+const countBadge = (x, y, text, cls, id, title) => {
+  const w = text.length * 6.6 + 12;
+  return `<g class="bcount${cls}" data-kind="bundle" data-bundle="${esc(id)}" transform="translate(${x} ${y})"><title>${esc(title)}</title><rect x="${-w / 2}" y="-8.5" width="${w}" height="17" rx="8.5"/><text y="4">${esc(text)}</text></g>`;
+};
+
 // Identify: the device's block flashes for a few seconds (alongside its LEDs on real hardware).
 const identifying = new Map(); // device name -> until (ms)
 export function flashDevice(name) {
@@ -142,7 +169,8 @@ export function render() {
   const rxTags = new Map();  // "dev|num" -> {text, state, target}
   const badged = new Set();  // locked wires drawn as lines carry their padlock on the wire itself
   const txTags = new Map();  // "dev|num" -> [{text, target}]
-  let w = '', i = 0;
+  let w = '';
+  const lines = []; // wires drawn as lines: grouped into bundles below
   for (const [k, r] of routes) {
     const [rxDev, rxNum] = splitKey(k);
     const ro = deviceObj(rxDev), to = deviceObj(r.txDevice);
@@ -152,18 +180,7 @@ export function render() {
     const asLabels = (ro && ro.wires === 'labels') || (to && to.wires === 'labels');
     if (ro && to && txc && !asLabels) {
       const a = pinPos(to, 'tx', txc.num), b = pinPos(ro, 'rx', rxNum);
-      if (a && b) {
-        const stagger = ((i++ % 7) - 3) * 4;
-        const d = wirePath(a, b, stagger);
-        const sel = S.sel.wire === k ? ' selected' : '';
-        // with a device selected, its outgoing and incoming wires stand out in two colours
-        const dir = selDevs.size ? (selDevs.has(r.txDevice) && selDevs.has(rxDev) ? ' sel-both' : selDevs.has(r.txDevice) ? ' sel-out' : selDevs.has(rxDev) ? ' sel-in' : ' sel-other') : '';
-        const wc = colorWires() ? deviceColor(r.txDevice) : null; // wires inherit the source device's colour
-        const wl = S.design.wireLocks?.[k], locked = wl && !lockBroken(k, routes);
-        if (locked) badged.add(k);
-        w += `<g class="wire st-${r.state}${sel}${dir}${wc ? ' colored' : ''}${locked ? ' wlocked' : ''}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${wireArrows(a, b, stagger)}"/>${locked ? padlock(b.x - 22, b.y) : ''}</g>`;
-        continue;
-      }
+      if (a && b) { lines.push({ k, r, a, b, rxDev, ro, to }); continue; }
     }
     // label at the receiving end
     if (ro) {
@@ -178,7 +195,63 @@ export function render() {
       txTags.get(key).push({ text: `${rxDev} · ${rxNum}${where ? ` (${where})` : ''}`, target: rxDev });
     }
   }
-  layers.wires.innerHTML = w;
+  // with a device selected, its outgoing and incoming wires stand out in two colours
+  const dirOf = (tx, rx) => (selDevs.size ? (selDevs.has(tx) && selDevs.has(rx) ? ' sel-both' : selDevs.has(tx) ? ' sel-out' : selDevs.has(rx) ? ' sel-in' : ' sel-other') : '');
+  const groups = new Map();
+  for (const l of lines) { const id = bundleId(l.r.txDevice, l.rxDev); if (!groups.has(id)) groups.set(id, []); groups.get(id).push(l); }
+  bundleMap = new Map(); geom = new Map();
+  let trunks = '', badges = '';
+  const wireEl = (l, d, arrows, extra = '') => {
+    const { k, r, b } = l;
+    const wc = colorWires() ? deviceColor(r.txDevice) : null; // wires inherit the source device's colour
+    const locked = S.design.wireLocks?.[k] && !lockBroken(k, routes);
+    if (locked) badged.add(k);
+    return `<g class="wire st-${r.state}${S.sel.wire === k ? ' selected' : ''}${dirOf(r.txDevice, l.rxDev)}${wc ? ' colored' : ''}${locked ? ' wlocked' : ''}${extra}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${arrows}"/>${locked ? padlock(b.x - 22, b.y) : ''}</g>`;
+  };
+  for (const [id, g] of groups) {
+    g.sort((x, y) => x.a.y - y.a.y || x.b.y - y.b.y);
+    for (const l of g) geom.set(l.k, { a: l.a, b: l.b });
+    const big = bundlesOn() && g.length >= BUNDLE_MIN && g[0].r.txDevice !== g[0].rxDev;
+    if (big) bundleMap.set(id, { tx: g[0].r.txDevice, rx: g[0].rxDev, keys: g.map((l) => l.k) });
+    const worst = g.reduce((s, l) => (STATE_RANK[l.r.state] > STATE_RANK[s] ? l.r.state : s), 'ok');
+    const bad = g.filter((l) => l.r.state !== 'ok').length;
+    const label = bad === g.length ? `${g.length} ⚠` : `${g.length}${bad ? ` · ${bad} ⚠` : ''}`;
+    const title = `${g.length} wires: ${g[0].r.txDevice} ➜ ${g[0].rxDev}`;
+    if (!big || expanded.has(id)) {
+      // separate wires: spread their vertical runs evenly so they don't sit on top of each other
+      const span = Math.max(0, Math.min(g.length * 5, Math.abs(g[0].b.x - g[0].a.x) - 60));
+      // wires heading down turn in reverse order (and wires heading up in order), so parallel wires don't cross
+      const down = g.reduce((s, l) => s + l.b.y - l.a.y, 0) > 0;
+      g.forEach((l, j) => {
+        const jj = down ? g.length - 1 - j : j;
+        const stagger = g.length > 1 ? Math.round(-span / 2 + (span * jj) / (g.length - 1)) : 0;
+        w += wireEl(l, wirePath(l.a, l.b, stagger), wireArrows(l.a, l.b, stagger));
+      });
+      if (big) {
+        const ys = g.map((l) => (l.a.y + l.b.y) / 2);
+        badges += countBadge(Math.round((g[0].a.x + g[0].b.x) / 2), Math.min(...ys) - 14, `⇥ ${label}`, ` open${dirOf(g[0].r.txDevice, g[0].rxDev)}`, id, `${title}. Click to bundle them again.`);
+      }
+      continue;
+    }
+    // bundle: fans into one trunk and out again
+    const ys = (side) => g.map((l) => l[side].y);
+    const spread = Math.max(Math.max(...ys('a')) - Math.min(...ys('a')), Math.max(...ys('b')) - Math.min(...ys('b')));
+    const c = Math.max(30, Math.min(80, spread * 0.22));
+    const mean = (side) => g.reduce((s, l) => s + l[side].y, 0) / g.length;
+    const p = { x: g[0].a.x + 12 + c, y: Math.round(mean('a')) }, q = { x: g[0].b.x - 12 - c, y: Math.round(mean('b')) };
+    const below = Math.max(g[0].to.y + objSize(g[0].to).h, g[0].ro.y + objSize(g[0].ro).h) + 40;
+    const t = trunkPath(p, q, below);
+    const tw = Math.min(3 + g.length * 0.55, 14);
+    const wc = colorWires() ? deviceColor(g[0].r.txDevice) : null;
+    trunks += `<g class="bundle st-${worst}${dirOf(g[0].r.txDevice, g[0].rxDev)}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="bundle" data-bundle="${esc(id)}"><title>${esc(title)}. Click to show them separately.</title><path class="hit" d="${t.d}" style="stroke-width:${tw + 10}"/><path class="trunk" d="${t.d}" style="stroke-width:${tw}"/></g>`;
+    badges += countBadge(t.mid.x, t.mid.y, label, ` st-${worst}${dirOf(g[0].r.txDevice, g[0].rxDev)}`, id, `${title}. Click to show them separately.`);
+    for (const l of g) w += wireEl(l, fanOut(l.a, p, c) + fanIn(q, l.b, c), wireArrows(l.a, l.b, 0).split('Z')[0] + 'Z', ' fan');
+    // a selected wire inside a bundle is also drawn along its whole route
+    const s = g.find((l) => l.k === S.sel.wire);
+    if (s) w += wireEl(s, wirePath(s.a, s.b, 0), wireArrows(s.a, s.b, 0));
+  }
+  layers.wires.innerHTML = trunks + w + badges;
+  layers.trace.innerHTML = ''; traceKey = ''; layers.wires.classList.remove('tracing');
 
   // objects
   let s = '';
@@ -276,7 +349,7 @@ function renderOverlay() {
 function hit(e) {
   const t = e.target.closest('[data-kind]');
   if (!t) return { kind: 'bg' };
-  return { kind: t.dataset.kind, id: t.dataset.id, key: t.dataset.key, side: t.dataset.side, num: Number(t.dataset.num), el: t };
+  return { kind: t.dataset.kind, id: t.dataset.id, key: t.dataset.key, bundle: t.dataset.bundle, side: t.dataset.side, num: Number(t.dataset.num), el: t };
 }
 
 // ---------- touch: one finger works like the mouse (empty canvas pans), two fingers pinch-zoom ----------
@@ -353,6 +426,7 @@ function onDown(e) {
     drag = { type: 'resize', o, start: p, w: o.w, h: o.h };
     return;
   }
+  if (h.kind === 'bundle') { hideInfo(); toggleBundle(h.bundle); return; }
   if (h.kind === 'wire') {
     S.sel.wire = h.key; S.sel.objects.clear(); S.sel.pins = [];
     render(); emit('selection'); return;
@@ -534,7 +608,7 @@ function onDbl(e) {
 
 function onContext(e) {
   e.preventDefault();
-  drag = null; hoverPin = null; // long-press on touch screens opens the menu: drop the drag it started
+  drag = null; hoverPin = null; hideInfo(); // long-press on touch screens opens the menu: drop the drag it started
   const h = hit(e); const p = toWorld(e);
   emit('context-menu', { x: e.clientX, y: e.clientY, hit: h, world: p });
 }
@@ -786,13 +860,38 @@ function bgColor() {
 
 // ---------- hover card: what is going where ----------
 let infoEl = null, infoKey = '';
-function hideInfo() { if (infoEl && !infoEl.hidden) { infoEl.hidden = true; infoKey = ''; } }
+function hideInfo() { if (infoEl && !infoEl.hidden) { infoEl.hidden = true; infoKey = ''; } trace(null); }
+// Trace: the full route of the hovered node's (or fanned wire's) wires, drawn on top while the rest fade.
+let traceKey = '';
+function trace(t) {
+  let keys = [];
+  if (t?.dataset.kind === 'wire' && t.classList.contains('fan')) keys = [t.dataset.key];
+  else if (t?.dataset.kind === 'pin') {
+    const o = objById(t.dataset.id), num = Number(t.dataset.num);
+    if (o?.type === 'device') {
+      if (t.dataset.side === 'rx') keys = [rkey(o.device, num)];
+      else { const raw = deviceInfo(o.device).tx.find((c) => c.num === num)?.name; for (const [k, r] of effectiveRoutes()) if (r.txDevice === o.device && r.txChannel === raw) keys.push(k); }
+    }
+  }
+  keys = keys.filter((k) => geom.has(k));
+  const key = keys.join('|');
+  if (key === traceKey) return;
+  traceKey = key;
+  layers.wires.classList.toggle('tracing', keys.length > 0);
+  const routes = effectiveRoutes();
+  layers.trace.innerHTML = keys.map((k) => {
+    const { a, b } = geom.get(k), r = routes.get(k);
+    const wc = colorWires() && r ? deviceColor(r.txDevice) : null;
+    return `<g class="wire trace st-${r?.state || 'ok'}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''}><path class="line" d="${wirePath(a, b, 0)}"/><path class="arrow" d="${wireArrows(a, b, 0)}"/></g>`;
+  }).join('');
+}
 function hoverInfo(e) {
-  const t = e.target.closest?.('[data-kind="wire"], [data-kind="pin"], [data-kind="tag"]');
+  const t = e.target.closest?.('[data-kind="wire"], [data-kind="pin"], [data-kind="tag"], [data-kind="bundle"]');
+  trace(t && svg.contains(t) ? t : null);
   if (!t || !svg.contains(t)) { hideInfo(); return; }
   infoEl ||= Object.assign(document.createElement('div'), { className: 'wire-info', hidden: true });
   if (!infoEl.isConnected) document.body.append(infoEl);
-  const key = t.dataset.kind === 'pin' ? `p|${t.dataset.id}|${t.dataset.side}|${t.dataset.num}` : t.dataset.kind === 'wire' ? `w|${t.dataset.key}` : `t|${t.dataset.dev}`;
+  const key = t.dataset.kind === 'pin' ? `p|${t.dataset.id}|${t.dataset.side}|${t.dataset.num}` : t.dataset.kind === 'wire' ? `w|${t.dataset.key}` : t.dataset.kind === 'bundle' ? `b|${t.dataset.bundle}` : `t|${t.dataset.dev}`;
   if (key !== infoKey) {
     infoKey = key;
     const html = infoHtml(t);
@@ -817,6 +916,15 @@ function infoHtml(t) {
       <div class="wi-end"><small>TO · input ${num}</small><b>${esc(dev)}</b>${esc(chName(dev, 'rx', num))}</div></div>${stPill(r)}${S.design.wireLocks?.[t.dataset.key] && !lockBroken(t.dataset.key, routes) ? ' <span class="pill lockpill">🔒 Locked</span>' : ''}`;
   }
   if (t.dataset.kind === 'tag') return `<div class="wi-title">Click to go to <b>${esc(t.dataset.dev)}</b></div>`;
+  if (t.dataset.kind === 'bundle') {
+    const b = bundleMap.get(t.dataset.bundle); if (!b) return '';
+    const rows = b.keys.map((k) => { const r = routes.get(k), [, n] = splitKey(k); return r && `<li>${esc(r.txChannel)} ➜ ${n} ${esc(chName(b.rx, 'rx', n))}${r.state !== 'ok' ? ` ${stPill(r)}` : ''}</li>`; }).filter(Boolean);
+    const bad = b.keys.filter((k) => routes.get(k)?.state !== 'ok').length;
+    return `<div class="wi-flow"><div class="wi-end"><small>FROM</small><b>${esc(b.tx)}</b></div><div class="wi-arrow">➜</div><div class="wi-end"><small>TO</small><b>${esc(b.rx)}</b></div></div>
+      <div class="wi-line"><b>${b.keys.length} wires</b>${bad ? `, <span class="warn">${bad} with a problem</span>` : ', all connected'}</div>
+      <ul>${rows.slice(0, 10).join('')}${rows.length > 10 ? `<li class="muted">and ${rows.length - 10} more</li>` : ''}</ul>
+      <div class="wi-line muted">${expanded.has(t.dataset.bundle) ? 'Click to bundle them again' : 'Click to show them separately. Hover a node to trace one wire.'}</div>`;
+  }
   const o = objById(t.dataset.id); if (!o) return '';
   const num = Number(t.dataset.num);
   if (t.dataset.side === 'rx') {

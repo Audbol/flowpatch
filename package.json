@@ -1,6 +1,6 @@
 {
   "name": "flowpatch",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Object-and-wire Dante routing controller (Tesira-style canvas) with built-in device simulator",
   "main": "server.js",
   "private": true,
