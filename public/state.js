@@ -364,12 +364,22 @@ export async function applyRoutes(changes, { record = true, confirmed = false, a
       return { k, a: routeNow(k), b: c.txDevice ? { txDevice: c.txDevice, txChannel: c.txChannel } : null };
     });
   }
+  const keys = changes.map((c) => rkey(c.rxDevice, c.rxChannel));
+  const was = flagsOf(keys);
   for (const c of changes) {
     const k = rkey(c.rxDevice, c.rxChannel);
     if (c.txDevice) S.design.routes[k] = { txDevice: c.txDevice, txChannel: c.txChannel };
     else delete S.design.routes[k];
   }
   if (also) also(changes);
+  if (was.size) { // in live mode the network has not caught up yet: judge the flags by the routing as it will be
+    const after = effectiveRoutes();
+    for (const c of changes) {
+      const k = rkey(c.rxDevice, c.rxChannel);
+      if (c.txDevice) after.set(k, { txDevice: c.txDevice, txChannel: c.txChannel }); else after.delete(k);
+    }
+    pruneFlags(keys, was, after);
+  }
   changed();
   if (S.mode === 'live') {
     const r = await sendChanges(changes.filter((c) => netDevice(c.rxDevice)?.online));
@@ -512,6 +522,21 @@ export function unflagRoutes(keys, keepNames = false) {
   if (keepNames) return;
   const routes = effectiveRoutes();
   for (const tk of touched) if (![...routes].some(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk)) { delete S.design.flags[tk]; delete S.design.flagColors?.[tk]; }
+}
+/** The output flags these inputs show now (before a routing change). */
+export const flagsOf = (keys) => new Set(keys.map((k) => S.design.flagged?.[k]).filter(Boolean));
+/** After these inputs were re-patched or disconnected: an input no longer fed by its flag's output stops
+ *  showing that flag, and an output flag (of `was`) left with nothing connected through it is removed.
+ *  A flag added to an output before anything uses it is never in `was`, so it stays. Caller checkpoints. */
+export function pruneFlags(keys, was, after = effectiveRoutes()) {
+  const fl = S.design.flagged || {};
+  for (const k of keys) {
+    const r = after.get(k);
+    if (fl[k] && !(r && txKey(r.txDevice, r.txChannel) === fl[k])) delete fl[k];
+  }
+  for (const tk of was) {
+    if (![...after].some(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk)) { delete S.design.flags?.[tk]; delete S.design.flagColors?.[tk]; }
+  }
 }
 /** Remove an output's flag: its flag routes are drawn as wires again. Caller checkpoints. */
 export function removeFlag(tk) {

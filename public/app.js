@@ -1,5 +1,5 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagColor, setFlagColor, flagRoutes, unflagRoutes, removeFlag } from './state.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagColor, setFlagColor, flagRoutes, unflagRoutes, removeFlag, flagsOf, pruneFlags } from './state.js';
 import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG, connectToFlag, focusInfo, openFocus, closeFocus, swapFocus } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
@@ -68,14 +68,17 @@ function connect() {
 
 /** In live mode the design's routing mirrors the network for every device we can see. */
 function syncDesignFromNetwork() {
+  const moved = []; // inputs whose source changed
   for (const d of S.net.devices) {
     if (!d.online) continue;
     for (const c of d.rx) {
-      const k = rkey(d.name, c.num);
+      const k = rkey(d.name, c.num), was = S.design.routes[k];
+      if ((was?.txDevice || null) !== (c.txDevice || null) || (was?.txChannel || null) !== (c.txChannel || null)) moved.push(k);
       if (c.txDevice) S.design.routes[k] = { txDevice: c.txDevice, txChannel: c.txChannel };
       else delete S.design.routes[k];
     }
   }
+  return moved;
 }
 
 // ---------- toolbar ----------
@@ -113,7 +116,7 @@ async function command(c) {
     case 'send': showSendDialog(); break;
     case 'retrieve':
       if (!confirm('Replace the routing in this design with the routing currently on the network?')) return;
-      checkpoint(); syncDesignFromNetwork(); changed(); toast('Routing retrieved from network'); break;
+      { checkpoint(); const moved = syncDesignFromNetwork(); pruneFlags(moved, flagsOf(moved)); changed(); toast('Routing retrieved from network'); } break;
     case 'zoom-in': zoomBy(1.25); break;
     case 'zoom-out': zoomBy(0.8); break;
     case 'fit': zoomToFit(); break;

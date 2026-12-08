@@ -99,4 +99,49 @@ await t('a flag takes its source device colour unless it has its own; the colour
   delete S.design.colorWires;
 });
 
+await t('a flag goes away when its last input is disconnected or re-patched, and undo brings it back', async () => {
+  reset(); route(1, 'MIC', 'Vox'); route(2, 'MIC', 'Vox');
+  const tk = st.txKey('MIC', 'Vox');
+  st.flagRoutes([1, 2].map((rx) => ({ rxDevice: 'AMP', rxChannel: rx, txDevice: 'MIC', txChannel: 'Vox' })));
+  st.setFlagColor(tk, '#123456');
+  await st.applyRoutes([{ rxDevice: 'AMP', rxChannel: 1, txDevice: null, txChannel: null }]);
+  assert.strictEqual(st.flagName('MIC', 'Vox'), 'Vox', 'input 2 still uses it');
+  assert.strictEqual(S.design.flagged[st.rkey('AMP', 1)], undefined, 'the disconnected input forgets the flag');
+  await st.applyRoutes([{ rxDevice: 'AMP', rxChannel: 2, txDevice: 'MIC', txChannel: 'Gtr' }]);
+  assert.strictEqual(st.flagName('MIC', 'Vox'), '', 'nothing left on it: gone');
+  assert.deepStrictEqual([S.design.flagged, S.design.flagColors], [{}, {}]);
+  assert.ok(!shown(2), 'the new source is drawn as a wire');
+  await st.undo();
+  assert.strictEqual(st.flagName('MIC', 'Vox'), 'Vox');
+  assert.ok(shown(2));
+  assert.strictEqual(st.flagColor(tk), '#123456');
+});
+
+await t('a flag added before anything uses it stays; a wire drawn over its only input takes it away', async () => {
+  reset(); route(1, 'MIC', 'Vox');
+  st.setFlagName('MIC', 'Gtr', 'Spare');
+  await st.applyRoutes([{ rxDevice: 'AMP', rxChannel: 1, txDevice: null, txChannel: null }]);
+  await st.applyRoutes([{ rxDevice: 'AMP', rxChannel: 3, txDevice: 'MIC', txChannel: 'Vox' }]);
+  assert.strictEqual(st.flagName('MIC', 'Gtr'), 'Spare', 'never used, so never removed');
+  const one = [{ rxDevice: 'AMP', rxChannel: 2, txDevice: 'MIC', txChannel: 'Gtr' }];
+  await st.applyRoutes(one, { also: st.flagRoutes });
+  assert.ok(shown(2));
+  // the canvas: a wire drawn from the output onto that input is a wire again (unflagRoutes keeps the name)
+  await st.applyRoutes(one, { also: (c) => st.unflagRoutes(c.map((x) => st.rkey(x.rxDevice, x.rxChannel)), true) });
+  assert.ok(!shown(2));
+  assert.strictEqual(st.flagName('MIC', 'Gtr'), '', 'nothing goes through the flag any more');
+});
+
+await t('Retrieve: inputs the network re-patched lose their flags, and so does an output left with none', () => {
+  reset(); route(1, 'MIC', 'Vox'); route(2, 'MIC', 'Gtr');
+  st.flagRoutes([{ rxDevice: 'AMP', rxChannel: 1, txDevice: 'MIC', txChannel: 'Vox' }, { rxDevice: 'AMP', rxChannel: 2, txDevice: 'MIC', txChannel: 'Gtr' }]);
+  st.setFlagName('MIC', 'Gtr', 'Keys');
+  delete S.design.routes[st.rkey('AMP', 1)]; // the network had nothing on input 1; input 2 is unchanged
+  const moved = [st.rkey('AMP', 1)];
+  st.pruneFlags(moved, st.flagsOf(moved));
+  assert.strictEqual(st.flagName('MIC', 'Vox'), '');
+  assert.strictEqual(st.flagName('MIC', 'Gtr'), 'Keys');
+  assert.ok(shown(2));
+});
+
 console.log(`\n${n} flag tests passed`);

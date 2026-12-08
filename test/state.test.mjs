@@ -39,6 +39,17 @@ function reset(mode) {
   network(); syncLive();
 }
 
+await t('live: a flag is judged by the routing being sent, before the network reports back', async () => {
+  reset('live'); network({ 1: ['MIC', 'Vox'] }); syncLive();
+  st.flagRoutes([{ rxDevice: 'AMP', rxChannel: 1, txDevice: 'MIC', txChannel: 'Vox' }]);
+  await st.applyRoutes([{ rxDevice: 'AMP', rxChannel: 1, txDevice: null, txChannel: null }]);
+  assert.strictEqual(st.flagName('MIC', 'Vox'), '', 'the network still shows the old wire, but it is on its way out');
+  network({}); syncLive();
+  await st.undo();
+  assert.deepStrictEqual(sent.map((c) => [c.rxChannel, c.txChannel]), [[1, null], [1, 'Vox']]);
+  assert.strictEqual(st.flagName('MIC', 'Vox'), 'Vox');
+});
+
 await t('live undo sends back only the inputs the step changed', async () => {
   reset('live');
   await st.applyRoutes([{ rxDevice: 'AMP', rxChannel: 2, txDevice: 'MIC', txChannel: 'Gtr' }]);

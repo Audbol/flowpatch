@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "flowpatch"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "if-addrs",
  "network-interface",
