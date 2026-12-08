@@ -1,0 +1,38 @@
+name: Demo site
+
+# Publishes the browser demo (simulated devices only) to GitHub Pages at https://audbol.github.io/flowpatch/.
+# It runs on each version tag, so the site matches the latest release, and from "Run workflow" on the Actions tab.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer one waits instead of cancelling the one in progress.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Build the demo
+        run: |
+          node tools/build-standalone.js
+          mkdir -p _site && cp dist/flowpatch-demo.html _site/index.html
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: _site }
+      - id: deployment
+        uses: actions/deploy-pages@v5

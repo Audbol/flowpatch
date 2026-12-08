@@ -92,11 +92,16 @@ ${cjs('sim-driver', rd('lib/sim-driver.js'))}
 let html = rd('public/index.html');
 html = html.replace('<link rel="stylesheet" href="style.css">', `<style>\n${rd('public/style.css')}\n</style>`);
 html = html.replace('<title>FlowPatch — Dante routing designer</title>',
-  '<title>FlowPatch — Dante routing designer</title>\n<meta name="claude:search" content="A browser demo of an object-and-wire audio network routing designer. Devices appear as blocks with input and output nodes; you drag wires between channels, switch to a routing matrix grid, or edit an offline design and send it to the simulated network. Similar to DSP design software canvases and Dante routing grids.">');
-html = html.replace('<span class="conn" id="conn">', '<span class="conn demo-flag" title="Simulated devices only - run the local version to control a real network">DEMO</span><span class="conn" id="conn">');
+  '<title>FlowPatch — Dante routing designer</title>\n' +
+  '<meta name="description" content="Try FlowPatch in your browser: Dante audio routing on a canvas, with simulated devices. Draw wires between devices, watch levels and clock roles, and plan changes offline.">\n' +
+  '<meta property="og:title" content="FlowPatch demo: Dante audio routing on a canvas">\n' +
+  '<meta property="og:description" content="Draw wires between devices, watch levels and clock roles, and plan changes offline. This demo runs in your browser with simulated devices only.">\n' +
+  '<meta property="og:image" content="https://raw.githubusercontent.com/Audbol/flowpatch/main/docs/images/hero.png">\n' +
+  '<meta name="claude:search" content="A browser demo of an object-and-wire audio network routing designer. Devices appear as blocks with input and output nodes; you drag wires between channels, switch to a routing matrix grid, or edit an offline design and send it to the simulated network. Similar to DSP design software canvases and Dante routing grids.">');
+html = html.replace('<span class="conn" id="conn">', '<a class="conn demo-flag" href="https://github.com/Audbol/flowpatch/releases/latest" target="_blank" rel="noopener" title="Simulated devices only. Click to download FlowPatch for a real Dante network.">DEMO</a><span class="conn" id="conn">');
 html = html.replace(/<script src="tauri-bridge\.js"><\/script>\s*/, '');
 html = html.replace('<script type="module" src="app.js"></script>', () => `<script>\nconst __M = {};\n${backend}\n</script>\n<script>\n{\n${ui}\n}\n</script>`);
-html = html.replace('</style>', '.demo-flag{background:#7b5cc4;color:#fff;font-weight:700}\n</style>');
+html = html.replace('</style>', '.demo-flag{background:#7b5cc4;color:#fff;font-weight:700;text-decoration:none}\n</style>');
 
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(root, 'dist', 'flowpatch-demo.html'), html);

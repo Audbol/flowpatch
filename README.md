@@ -17,6 +17,11 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3cb498"></a>
 </p>
 
+<p align="center">
+  <a href="https://audbol.github.io/flowpatch/"><b>Try the live demo in your browser</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/Audbol/flowpatch/releases/latest"><b>Download</b></a>
+</p>
+
 ![FlowPatch: six Dante devices wired on the canvas, with level meters, trunks and signal flags](docs/images/hero.png)
 
 > [!WARNING]
@@ -46,7 +51,7 @@ FlowPatch is an object-and-wire controller for [Dante](https://www.audinate.com/
 - **Shows what's happening.** Level meters on every channel, clock leader and follower roles, a colour for each subscription's status, and a routing check that flags likely mistakes.
 - **Protects what matters.** Device and wire locks, confirmation mode, read-only mode and routing snapshots you can recall.
 - **Runs where you need it.** Windows, macOS, Linux, Raspberry Pi (as a desktop app, or headless in a rack and used from any browser) and Android tablets.
-- **Try it without hardware.** A built-in simulator has six virtual devices with test signals, and a single-file browser demo needs no install at all.
+- **Try it without hardware.** A built-in simulator has six virtual devices with test signals, and the [browser demo](https://audbol.github.io/flowpatch/) needs no install at all.
 
 ## Download
 
@@ -59,7 +64,7 @@ Beta builds for every platform are on the **[Releases page](https://github.com/A
 | Linux x64 | `.deb`, `.rpm` or `.AppImage` | One `setcap` command enables the clock display: see [Linux](docs/PLATFORMS.md#linux-and-raspberry-pi-desktop). |
 | Raspberry Pi 4/5 (64-bit OS) | `FlowPatch_<version>_arm64.deb` or `.aarch64.rpm` | Or run it [headless](docs/PLATFORMS.md#raspberry-pi-headless-control-it-from-any-browser) and use it from any browser. |
 | Android 8+ | `FlowPatch_android_app-universal-debug.apk` | Test build: allow "Install unknown apps". Clock roles aren't available on Android. |
-| Any browser | `FlowPatch_browser-demo.html` | The demo: one file, simulated devices only, never touches a network. |
+| Any browser | `FlowPatch_browser-demo.html` | The demo: one file, simulated devices only, never touches a network. Or [try it online](https://audbol.github.io/flowpatch/). |
 
 Setup details for each platform are in **[docs/PLATFORMS.md](docs/PLATFORMS.md)**.
 
@@ -71,7 +76,7 @@ Setup details for each platform are in **[docs/PLATFORMS.md](docs/PLATFORMS.md)*
 4. **Route.** When you're ready to make changes, turn off read-only mode in Network settings. With **● Live** showing in the toolbar, drag from an output (right edge of a block) to an input (left edge of another).
 5. **Or plan first.** Switch to **Offline design**, make your changes, then press **Send to network** to review and apply them.
 
-No Dante hardware to hand? Turn on the **simulator** in Network settings, start the app with `--sim`, or open the browser demo from the Releases page.
+No Dante hardware to hand? Turn on the **simulator** in Network settings, start the app with `--sim`, or [try the demo in your browser](https://audbol.github.io/flowpatch/).
 
 FlowPatch starts in the **Basic** view, which keeps the everyday controls. Switch to **Advanced** in the toolbar for device settings, clock control, locks, flags, snapshots, pages and export.
 
@@ -255,7 +260,7 @@ server.js               Node HTTP + SSE server (browser version and headless Ras
 lib/                    Node backend: mdns.js, dante-protocol.js, dante-driver.js, dante-settings.js, sim-driver.js, …
 test/                   Node tests (protocol packets, flags, design model)
 tools/build-standalone.js   builds the single-file browser demo
-.github/workflows/      builds installers for every platform on each version tag
+.github/workflows/      on each version tag: builds installers for every platform and publishes the demo site
 ```
 
 ## Help test the beta

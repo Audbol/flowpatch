@@ -1,7 +1,7 @@
 # Installing FlowPatch on each platform
 
 Installers for every platform are attached to each release on GitHub (Releases page).
-They are built automatically by `.github/workflows/build.yml`.
+They are built automatically by `.github/workflows/build.yml`, and `.github/workflows/pages.yml` publishes the browser demo at https://audbol.github.io/flowpatch/.
 If one platform's build fails or GitHub has no build machine for it (this happens with macOS), the release is published without it;
 re-running the failed job on the Actions tab later adds it to the same release.
 
@@ -12,7 +12,7 @@ re-running the failed job on the Actions tab later adds it to the same release.
 | Linux x64 (Ubuntu 22.04+, Debian 12+, Fedora) | `.deb`, `.rpm` or `.AppImage` | See "Linux permissions". |
 | Raspberry Pi 4/5 (64-bit Raspberry Pi OS Bookworm) | `FlowPatch_<ver>_arm64.deb` | Desktop app; or run headless, below. |
 | Android 8+ (phones and tablets) | `FlowPatch_android_app-universal-debug.apk` | Test build: see below. |
-| Any browser (demo) | `FlowPatch_browser-demo.html` | Open it in a browser. Simulated devices only; it never touches a network. |
+| Any browser (demo) | `FlowPatch_browser-demo.html` | Open it in a browser, or use it online at https://audbol.github.io/flowpatch/. Simulated devices only; it never touches a network. |
 
 Every platform starts in **read-only mode** on a fresh install. Turn it off under **⚙ Options → Network settings…** when you are ready to make changes.
 
