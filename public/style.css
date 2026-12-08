@@ -188,6 +188,11 @@ button.danger { color: var(--err); }
 .padlock.broken .pl-body { fill: var(--err); }
 .wire-info .warn { color: var(--warn-ink); }
 .pill.lockpill { background: var(--chip); }
+.btnrow { display: flex; gap: 6px; margin: 4px 0 8px; }
+.btnrow button { flex: 1; }
+.exp { font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; color: var(--warn-ink); background: var(--chip); border-radius: 6px; padding: 1px 5px; vertical-align: middle; }
+.device.identify .body { animation: idflash .45s ease-in-out infinite alternate; }
+@keyframes idflash { to { stroke: var(--sel); stroke-width: 4; } }
 .sigrow { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
 .sigrow select { flex: 0 0 auto; }
 .sigrow input[type=range] { flex: 1; min-width: 60px; }

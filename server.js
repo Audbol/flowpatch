@@ -109,6 +109,25 @@ const routes = {
     log(r.verified ? 'info' : 'warn', `${b.on ? 'Set' : 'Cleared'} Preferred Leader on ${b.name}${r.verified ? '' : ' (sent, but the device did not confirm it)'}`);
     return { ok: true, verified: !!r.verified };
   },
+  // Device settings and actions (experimental on real hardware: layouts from netaudio, read back over mDNS)
+  'POST /api/device-setting': async (b) => {
+    writable();
+    const drv = ownerOf(b.name); if (!drv) throw new Error(`${b.name} not found on network`);
+    if (!drv.deviceSetting) throw new Error('This device type cannot change settings');
+    const r = await drv.deviceSetting(b.name, b.setting, Number(b.value));
+    const what = { sampleRate: 'Sample rate', encoding: 'Encoding', latency: 'Latency' }[b.setting] || b.setting;
+    const unit = { sampleRate: ' Hz', encoding: '-bit', latency: ' ms' }[b.setting] || '';
+    log(r.verified ? 'info' : 'warn', `${what} on ${b.name} set to ${b.value}${unit}${r.verified ? '' : ' (sent, but the device has not reported the new value)'}`);
+    return { ok: true, verified: !!r.verified };
+  },
+  'POST /api/device-action': async (b) => {
+    if (b.action !== 'identify') writable(); // identify changes nothing, so read-only mode allows it
+    const drv = ownerOf(b.name); if (!drv) throw new Error(`${b.name} not found on network`);
+    if (!drv.deviceAction) throw new Error('This device type does not support that');
+    await drv.deviceAction(b.name, b.action);
+    log('info', b.action === 'reboot' ? `Reboot sent to ${b.name}` : `Identify sent to ${b.name}`);
+    return { ok: true };
+  },
   'POST /api/sim/online': async (b) => {
     const s = drivers.find((d) => d.id === 'sim'); if (!s) throw new Error('Simulator not enabled');
     s.setOnline(b.name, !!b.online); return { ok: true };

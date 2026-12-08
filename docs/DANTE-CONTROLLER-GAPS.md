@@ -2,13 +2,13 @@
 
 Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 4.18.x release notes, December 2026. "Partly" means FlowPatch has a smaller version of the feature.
 
-## Device settings (FlowPatch can only read or not show these)
+## Device settings
 
 | Dante Controller | FlowPatch today |
 |---|---|
-| Change **sample rate**, **pull-up/down**, **preferred encoding** (PCM 16/24/32) and **device latency** | Sample rate, encoding and latency are shown read-only; pull-up is not shown |
-| **Reboot**, **Factory Reset**, **Clear Config** (optionally keeping IP settings) | — |
-| **Identify** (flash the device's LEDs) | — |
+| Change **sample rate**, **pull-up/down**, **preferred encoding** (PCM 16/24/32) and **device latency** | Partly (0.7.0): sample rate, encoding and latency can be changed (experimental); pull-up is not shown |
+| **Reboot**, **Factory Reset**, **Clear Config** (optionally keeping IP settings) | Partly (0.7.0): Reboot (experimental) |
+| **Identify** (flash the device's LEDs) | Has it (0.7.0, experimental) |
 | **Enable Sync To External** (word clock) and **Unicast Delay Requests** | — (only Preferred Leader can be set, experimental) |
 | **Network Config:** Redundant or Switched mode, manufacturer switch/VLAN settings, static IP / netmask / DNS / gateway per port | — |
 | **Dante device lock** with a 4-digit PIN (the device itself refuses changes) | Partly: FlowPatch device and wire locks protect only against changes made in FlowPatch |
@@ -69,7 +69,7 @@ Compared against Audinate's Dante Controller 4.18 user guide (May 2026) and the 
 
 ## Likely next steps
 
-The ones with the most day-to-day value and a known command layout: **Identify**, **sample rate / encoding / latency**, **reboot**, and **clock sync/mute status**. The open-source netaudio project documents commands for identify, sample rate, encoding and latency; like FlowPatch's other write commands they would be experimental until tried on hardware. Network settings (IP, redundancy), multicast flow creation, AES67/2110 configuration and DDM are larger pieces of work.
+Identify, sample rate, encoding, latency and reboot were added in 0.7.0 (experimental until tried on hardware). Next with the most day-to-day value: **clock sync/mute status**, **pull-up/down** and **greying out cross-points that can't route** because of a sample-rate or encoding mismatch. Network settings (IP, redundancy), multicast flow creation, AES67/2110 configuration and DDM are larger pieces of work.
 
 ## What FlowPatch has that Dante Controller doesn't
 

@@ -4,6 +4,7 @@
 mod dante;
 mod dante_clock;
 mod dante_meters;
+mod dante_settings;
 mod driver;
 mod hub;
 mod mdns;
@@ -68,6 +69,18 @@ fn refresh(st: State<'_, AppState>) { st.hub.refresh() }
 
 #[tauri::command(async)]
 fn sim_online(st: State<'_, AppState>, name: String, online: bool) -> Result<(), String> { st.hub.set_online(&name, online) }
+
+/// Sample rate (Hz), encoding (bits) or latency (ms). Ok(true) when the device reported the new value.
+#[tauri::command(async)]
+fn device_setting(st: State<'_, AppState>, name: String, setting: String, value: f64) -> Result<bool, String> {
+    st.hub.device_setting(&name, &setting, value)
+}
+
+/// "identify" or "reboot".
+#[tauri::command(async)]
+fn device_action(st: State<'_, AppState>, name: String, action: String) -> Result<(), String> {
+    st.hub.device_action(&name, &action)
+}
 
 #[tauri::command(async)]
 fn sim_signal(st: State<'_, AppState>, name: String, channels: Option<Vec<u16>>, kind: String, level: f32) -> Result<(), String> {
@@ -212,7 +225,7 @@ pub fn run() {
             app.manage(AppState { hub, settings, meter_stream });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, sim_signal, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, meters, meter_stream, export_diagnostics, save_text, platform])
+        .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, sim_signal, device_setting, device_action, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, meters, meter_stream, export_diagnostics, save_text, platform])
         .run(tauri::generate_context!())
         .expect("error while running FlowPatch");
 }

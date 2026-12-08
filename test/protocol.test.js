@@ -161,4 +161,49 @@ t('simulated signal: outputs play it and wired inputs follow', () => {
   assert.throws(() => sim.setSignal('STAGEBOX-A', null, 'device', 0));
 });
 
-console.log(`\n${n} tests passed`);
+t('device settings packets match the netaudio layouts (and the Rust builders)', () => {
+  const DS = require('../lib/dante-settings');
+  const hex = (b) => b.toString('hex');
+  assert.strictEqual(hex(DS.buildIdentify(1)), 'ffff0020000100000000000000000000417564696e6174650731006300000064');
+  assert.strictEqual(hex(DS.buildSetSampleRate(2, 96000)), 'ffff0028000200005254000000000000417564696e61746507270081000000640000000100017700');
+  assert.strictEqual(hex(DS.buildSetEncoding(3, 24)), 'ffff0028000300005254000000000000417564696e61746507270083000000640000000100000018');
+  assert.strictEqual(hex(DS.buildReboot(4, Buffer.from([0, 0x11, 0x22, 0x33, 0x44, 0x55]))), 'ffff0024000400000011223344550000417564696e617465073a00900000006400010000');
+  assert.strictEqual(hex(DS.buildSetLatency(5, 1)), '27ff002800051101000005048205002002110004830100240310000483028306000f4240000f4240');
+  assert.throws(() => DS.buildReboot(1, Buffer.alloc(6)), /MAC/);
+  assert.throws(() => DS.buildSetSampleRate(1, 50000));
+  assert.throws(() => DS.buildSetLatency(1, 3));
+  const ifs = {
+    lo: [{ family: 'IPv4', address: '127.0.0.1', netmask: '255.0.0.0', mac: '00:00:00:00:00:00', internal: true }],
+    wifi: [{ family: 'IPv4', address: '192.168.1.20', netmask: '255.255.255.0', mac: 'aa:aa:aa:aa:aa:01', internal: false }],
+    dante: [{ family: 'IPv4', address: '169.254.10.5', netmask: '255.255.0.0', mac: 'bb:bb:bb:bb:bb:02', internal: false }],
+  };
+  assert.strictEqual(hex(DS.hostMacFor('169.254.33.7', ifs)), 'bbbbbbbbbb02', 'the interface on the device\'s subnet');
+  assert.strictEqual(hex(DS.hostMacFor('10.0.0.9', ifs)), 'aaaaaaaaaa01', 'otherwise the first real interface');
+});
+
+(async () => {
+  const at = async (name, fn) => { await fn(); n++; console.log('ok -', name); };
+  await at('simulator: sample rate, encoding and latency change; identify and reboot', async () => {
+    const { SimDriver } = require('../lib/sim-driver');
+    const sim = new SimDriver();
+    const dev = () => sim.devices().find((d) => d.name === 'STAGEBOX-A');
+    assert.deepStrictEqual(await sim.deviceSetting('STAGEBOX-A', 'sampleRate', 96000), { verified: true });
+    assert.strictEqual(dev().sampleRate, 96000);
+    const foh5 = () => sim.devices().find((d) => d.name === 'FOH-CONSOLE').rx[4];
+    assert.strictEqual(foh5().status, 14, 'FOH (48 kHz) can no longer receive from STAGEBOX-A (96 kHz)');
+    assert.strictEqual(sim.meters()['FOH-CONSOLE'].rx[5], null, 'and hears nothing');
+    await sim.deviceSetting('FOH-CONSOLE', 'sampleRate', 96000);
+    assert.strictEqual(foh5().status, 9);
+    await sim.deviceSetting('STAGEBOX-A', 'encoding', 32);
+    assert.strictEqual(dev().encoding, 32);
+    await sim.deviceSetting('STAGEBOX-A', 'latency', 0.25);
+    assert.strictEqual(dev().latencyMs, 0.25);
+    await assert.rejects(sim.deviceSetting('STAGEBOX-A', 'sampleRate', 50000), /unsupported/);
+    await assert.rejects(sim.deviceSetting('STAGEBOX-A', 'gain', 1), /unknown setting/);
+    assert.deepStrictEqual(await sim.deviceAction('STAGEBOX-A', 'identify'), { ok: true });
+    await sim.deviceAction('STAGEBOX-A', 'reboot');
+    assert.strictEqual(dev().online, false, 'offline while it restarts');
+    await assert.rejects(sim.deviceAction('STAGEBOX-A', 'identify'), /offline/);
+  });
+  console.log(`\n${n} tests passed`);
+})().catch((e) => { console.error(e); process.exit(1); });

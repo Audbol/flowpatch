@@ -179,6 +179,21 @@ impl Hub {
         self.drivers.iter().find(|d| d.id() == "sim").ok_or("Simulator not enabled")?.set_online(name, online)
     }
 
+    pub fn device_setting(&self, name: &str, setting: &str, value: f64) -> Result<bool, String> {
+        self.writable()?;
+        let v = self.owner(name)?.device_setting(name, setting, value)?;
+        let (what, unit) = match setting { "sampleRate" => ("Sample rate", " Hz"), "encoding" => ("Encoding", "-bit"), "latency" => ("Latency", " ms"), _ => (setting, "") };
+        (self.log)(if v { "info" } else { "warn" }, format!("{what} on {name} set to {value}{unit}{}", if v { "" } else { " (sent, but the device has not reported the new value)" }));
+        Ok(v)
+    }
+
+    pub fn device_action(&self, name: &str, action: &str) -> Result<(), String> {
+        if action != "identify" { self.writable()?; } // identify changes nothing, so read-only mode allows it
+        self.owner(name)?.device_action(name, action)?;
+        (self.log)("info", if action == "reboot" { format!("Reboot sent to {name}") } else { format!("Identify sent to {name}") });
+        Ok(())
+    }
+
     pub fn set_signal(&self, name: &str, channels: Option<Vec<u16>>, kind: &str, level: f32) -> Result<(), String> {
         self.drivers.iter().find(|d| d.id() == "sim").ok_or("Simulator not enabled")?.set_signal(name, channels, kind, level)
     }

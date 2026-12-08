@@ -1,6 +1,6 @@
 [package]
 name = "flowpatch"
-version = "0.6.0"
+version = "0.7.0"
 description = "Object-and-wire Dante routing controller"
 edition = "2021"
 
@@ -19,9 +19,11 @@ serde_json = "1"
 socket2 = { version = "0.5", features = ["all"] }
 if-addrs = "0.13"
 
-# Native file dialogs: desktop only (Android uses its own file picker from the web view).
+# Desktop only: native file dialogs (Android uses its own file picker from the web view), and the
+# controller's own MAC address for the reboot command (Android does not give apps the MAC).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = "0.15"
+network-interface = "2"
 
 [profile.release]
 strip = true

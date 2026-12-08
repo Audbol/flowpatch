@@ -105,6 +105,13 @@ function wirePath(a, b, stagger) {
   return `M${a.x} ${a.y}H${out}V${ym}H${inn}V${b.y}H${b.x}`;
 }
 
+// Identify: the device's block flashes for a few seconds (alongside its LEDs on real hardware).
+const identifying = new Map(); // device name -> until (ms)
+export function flashDevice(name) {
+  identifying.set(name, Date.now() + 4000);
+  render(); setTimeout(() => { identifying.delete(name); render(); }, 4100);
+}
+
 /** Padlock badge (locked wires; broken = the locked source is no longer what feeds the input). */
 const padlock = (x, y, broken, title) => `<g class="padlock${broken ? ' broken' : ''}" transform="translate(${x} ${y})">${title ? `<title>${esc(title)}</title>` : ''}<rect class="pl-bg" x="-6.5" y="-6.5" width="13" height="13" rx="3"/><path class="pl-sh" d="M-2.2 -0.6V-2.4a2.2 2.2 0 0 1 4.4 0V-0.6"/><rect class="pl-body" x="-3.4" y="-0.8" width="6.8" height="5" rx="1"/></g>`;
 
@@ -190,7 +197,7 @@ export function render() {
     const ck = d.online ? clockOf(d) : null;
     const locked = isLocked(o.device);
     const dc = deviceColor(o.device);
-    s += `<g class="obj device st-${status}${sel}${locked ? ' locked' : ''}${o.wires === 'labels' ? ' labels' : ''}" style="--dc:${dc}" data-kind="obj" data-id="${o.id}">
+    s += `<g class="obj device st-${status}${sel}${locked ? ' locked' : ''}${identifying.get(o.device) > Date.now() ? ' identify' : ''}${o.wires === 'labels' ? ' labels' : ''}" style="--dc:${dc}" data-kind="obj" data-id="${o.id}">
       <rect class="shadow" x="${o.x + 3}" y="${o.y + 4}" width="${W}" height="${h}" rx="5"/>
       <rect class="body" x="${o.x}" y="${o.y}" width="${W}" height="${h}" rx="5"/>
       ${locked ? `<g class="lock"><title>Locked: inputs can't be changed and the block can't move</title><text x="${o.x + W - 30}" y="${o.y + 17}" text-anchor="end">🔒</text></g>` : ''}

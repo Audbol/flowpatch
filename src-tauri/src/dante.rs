@@ -55,6 +55,8 @@ struct Inner {
     clock_ok: AtomicBool,
     clock_set: std::sync::OnceLock<Arc<ClockSettings>>,
     meters: std::sync::OnceLock<Arc<Meters>>,
+    /// mDNS query socket, to re-read a device's announcement after a settings change
+    mdns_tx: std::sync::OnceLock<Arc<UdpSocket>>,
     notify: Notify,
     log: Log,
     diag: Arc<Diag>,
@@ -83,6 +85,7 @@ impl DanteDriver {
             clock_ok: AtomicBool::new(false),
             clock_set: std::sync::OnceLock::new(),
             meters: std::sync::OnceLock::new(),
+            mdns_tx: std::sync::OnceLock::new(),
             notify,
             log,
             diag,
@@ -140,6 +143,7 @@ impl DanteDriver {
 
         // mDNS: one sender (unicast replies) + optional shared 5353 listener (multicast replies)
         let sender = Arc::new(mdns::sender()?);
+        let _ = inner.mdns_tx.set(sender.clone());
         spawn_mdns_reader(inner.clone(), sender.clone());
         match mdns::listener(&inner.ifaces) {
             Ok(l) => spawn_mdns_reader(inner.clone(), Arc::new(l)),
@@ -487,6 +491,39 @@ impl Driver for DanteDriver {
         Ok(())
     }
 
+    fn device_setting(&self, name: &str, setting: &str, value: f64) -> Result<bool, String> {
+        use crate::dante_settings as ds;
+        let addr = self.addr(name)?;
+        let c = self.inner.clock_set.get().ok_or("device settings are unavailable (socket could not be opened)")?;
+        let (key, want) = match setting {
+            "sampleRate" => { c.send(*addr.ip(), &ds::build_set_sample_rate(c.next(), value as u32)?)?; ("rate", value) }
+            "encoding" => { c.send(*addr.ip(), &ds::build_set_encoding(c.next(), value as u32)?)?; ("en", value) }
+            "latency" => {
+                let ns = ds::latency_ns(value)?;
+                command(&self.inner, addr, &format!("latency {name}"), &|s| ds::build_set_latency(s, ns))?;
+                ("latency_ns", ns as f64)
+            }
+            _ => return Err(format!("unknown setting {setting}")),
+        };
+        self.inner.diag.note("settings-tx", addr.to_string(), format!("{setting}={value}"));
+        let ok = self.await_txt(name, key, want);
+        (self.inner.notify)();
+        Ok(ok)
+    }
+
+    fn device_action(&self, name: &str, action: &str) -> Result<(), String> {
+        use crate::dante_settings as ds;
+        let ip = *self.addr(name)?.ip();
+        let c = self.inner.clock_set.get().ok_or("device settings are unavailable (socket could not be opened)")?;
+        let pkt = match action {
+            "identify" => ds::build_identify(c.next()),
+            "reboot" => ds::build_reboot(c.next(), ds::host_mac_for(ip).ok_or("Reboot needs this computer's network (MAC) address, which could not be read here")?)?,
+            _ => return Err(format!("unknown action {action}")),
+        };
+        self.inner.diag.note("settings-tx", format!("{ip}:{}", crate::dante_clock::SETTINGS_PORT), action.to_string());
+        c.send(ip, &pkt)
+    }
+
     fn clock_listening(&self) -> bool { self.inner.clock_ok.load(Ordering::Relaxed) }
 
     fn meters(&self) -> HashMap<String, Levels> {
@@ -524,6 +561,19 @@ impl DanteDriver {
         let d = devs.get(name).ok_or_else(|| format!("unknown device {name}"))?;
         if !d.online { return Err(format!("{name} is offline")); }
         Ok(SocketAddrV4::new(d.ip, d.port))
+    }
+    /// Re-browse mDNS until the device announces TXT `key` = `want`, for up to about 6 s.
+    fn await_txt(&self, name: &str, key: &str, want: f64) -> bool {
+        let has = || self.inner.devs.lock().unwrap().get(name)
+            .and_then(|d| d.txt.get(key)).and_then(|v| v.parse::<f64>().ok())
+            .map_or(false, |v| (v - want).abs() < 0.5);
+        let q = mdns::build_query(&[ARC]);
+        for _ in 0..6 {
+            thread::sleep(Duration::from_secs(1));
+            if has() { return true; }
+            if let Some(s) = self.inner.mdns_tx.get() { mdns::send_query(s, &self.inner.ifaces, &q); }
+        }
+        has()
     }
     fn repoll(&self, name: &str) {
         let i = self.inner.clone();

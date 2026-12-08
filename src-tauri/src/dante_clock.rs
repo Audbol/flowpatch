@@ -97,8 +97,8 @@ impl ClockSettings {
         Ok(me)
     }
 
-    fn next(&self) -> u16 { let m = self.msg.fetch_add(1, Ordering::Relaxed); if m == 0 { 1 } else { m } }
-    fn send(&self, ip: Ipv4Addr, pkt: &[u8]) -> Result<(), String> { self.sock.send_to(pkt, SocketAddrV4::new(ip, SETTINGS_PORT)).map(|_| ()).map_err(|e| e.to_string()) }
+    pub fn next(&self) -> u16 { let m = self.msg.fetch_add(1, Ordering::Relaxed); if m == 0 { 1 } else { m } }
+    pub fn send(&self, ip: Ipv4Addr, pkt: &[u8]) -> Result<(), String> { self.sock.send_to(pkt, SocketAddrV4::new(ip, SETTINGS_PORT)).map(|_| ()).map_err(|e| e.to_string()) }
 
     pub fn preferred_of(&self, ip: Ipv4Addr) -> Option<bool> { self.status.lock().unwrap().get(&ip).and_then(|s| s.0.preferred) }
 

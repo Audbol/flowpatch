@@ -17,6 +17,8 @@
     'POST /api/rename-device': (b) => invoke('rename_device', { old: b.old, new: b.new }).then(() => ({ ok: true })),
     'POST /api/rename-channel': (b) => invoke('rename_channel', { device: b.device, side: b.side, num: Number(b.num), name: b.name }).then(() => ({ ok: true })),
     'POST /api/clock-preferred': (b) => invoke('clock_preferred', { name: b.name, on: !!b.on }),
+    'POST /api/device-setting': (b) => invoke('device_setting', { name: b.name, setting: b.setting, value: Number(b.value) }).then((verified) => ({ ok: true, verified })),
+    'POST /api/device-action': (b) => invoke('device_action', { name: b.name, action: b.action }).then(() => ({ ok: true })),
     'POST /api/sim/online': (b) => invoke('sim_online', { name: b.name, online: !!b.online }).then(() => ({ ok: true })),
     'POST /api/sim/signal': (b) => invoke('sim_signal', { name: b.name, channels: Array.isArray(b.channels) ? b.channels.map(Number) : null, kind: b.type, level: Number(b.level) }).then(() => ({ ok: true })),
   };

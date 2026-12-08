@@ -1,6 +1,6 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
 import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor } from './state.js';
-import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, zoomToFit, zoomBy, autoArrange, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
+import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
 const $ = (s) => document.querySelector(s);
@@ -247,6 +247,69 @@ function chooseLeader(name) {
   });
 }
 
+// ---------- device settings: sample rate, encoding, latency, identify, reboot ----------
+// On real Dante devices these follow the open-source netaudio project and are experimental until verified;
+// FlowPatch reads sample rate, encoding and latency back from the device's announcement after a change.
+const SAMPLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000], ENCODINGS = [16, 24, 32], LATENCIES = [0.15, 0.25, 0.5, 1, 2, 5];
+const settable = (d) => !!d && d.present !== false && d.online && (d.driver === 'dante' || d.driver === 'sim');
+const EXPERIMENTAL = '<p class="warn">Experimental on real hardware: this command follows the open-source netaudio project and has not been verified on your devices yet.</p>';
+const settingText = (setting, v) => (setting === 'sampleRate' ? `${v / 1000} kHz` : setting === 'encoding' ? `${v}-bit PCM` : `${v} ms`);
+function settingsHtml(name, d) {
+  const why = S.net.readOnly ? 'Read-only mode is on' : isLocked(name) ? 'Unlock the device to change its settings' : '';
+  const sel = (setting, list, cur) => {
+    const vals = cur != null && !list.includes(cur) ? [...list, cur].sort((a, b) => a - b) : list;
+    return `<select data-dset="${setting}" data-dev="${esc(name)}"${why ? ` disabled title="${why}"` : ''}>${cur == null ? '<option value="" selected>unknown</option>' : ''}${vals.map((v) => `<option value="${v}"${v === cur ? ' selected' : ''}>${settingText(setting, v)}</option>`).join('')}</select>`;
+  };
+  const lat = d.latencyMs != null ? +d.latencyMs.toFixed(3) : null;
+  return `<h4>Device settings${d.driver === 'dante' ? ' <span class="exp" title="Follows the open-source netaudio project; not yet verified on real devices">experimental</span>' : ''}</h4>
+    <label>Sample rate${sel('sampleRate', SAMPLE_RATES, d.sampleRate)}</label>
+    <label>Encoding${sel('encoding', ENCODINGS, d.encoding)}</label>
+    <label>Latency${sel('latency', LATENCIES, lat)}</label>
+    <div class="btnrow"><button data-pcmd="identify" data-dev="${esc(name)}" title="Flash the device's LEDs so you can find it">Identify</button><button data-pcmd="reboot" data-dev="${esc(name)}"${why ? ` disabled title="${why}"` : ''}>Reboot…</button></div>`;
+}
+function confirmSetting(name, setting, value) {
+  const d = netDevice(name); if (!d) return;
+  const shown = settingText(setting, value);
+  const label = { sampleRate: 'sample rate', encoding: 'encoding', latency: 'latency' }[setting];
+  // devices wired to or from this one that run at another sample rate
+  const peers = new Set();
+  for (const [k, r] of effectiveRoutes()) { const rx = splitKey(k)[0]; if (rx === name) peers.add(r.txDevice); else if (r.txDevice === name) peers.add(rx); }
+  const off = setting === 'sampleRate' ? [...peers].map(netDevice).filter((p) => p && p.sampleRate && p.sampleRate !== value) : [];
+  const effect = {
+    sampleRate: `Devices can only exchange audio at the same sample rate, so subscriptions between ${esc(name)} and devices at another rate stop working. Audio through ${esc(name)} drops out while it changes, and some devices restart.`,
+    encoding: `Subscriptions with devices that can't use this encoding may stop working. Audio through ${esc(name)} may drop out briefly.`,
+    latency: `This is how long ${esc(name)} waits for audio it receives. Too low for the network causes clicks and dropouts. Audio may drop out briefly while it changes.`,
+  }[setting];
+  modal(`<h3>Change the ${label} of ${esc(name)} to ${shown}?</h3><p>${effect}</p>
+    ${off.length ? `<p class="warn">Connected to devices at another sample rate: ${off.map((p) => `${esc(p.name)} (${p.sampleRate / 1000} kHz)`).join(', ')}.</p>` : ''}
+    ${d.driver === 'dante' ? `${EXPERIMENTAL}<p class="muted">FlowPatch then waits a few seconds for ${esc(name)} to announce the new value.</p>` : ''}`,
+  'Change', async () => {
+    if (d.driver === 'dante') toast(`Changing the ${label} of ${name}…`);
+    try {
+      const r = await api('/api/device-setting', { name, setting, value });
+      toast(r.verified ? `${name}: ${label} is now ${shown}` : `Sent to ${name}, but it has not reported the new ${label}. Check the device.`, r.verified ? 'info' : 'error');
+    } catch (err) { toast(`${name}: ${err.message}`, 'error'); }
+    renderProps();
+  }, () => renderProps());
+}
+async function identifyDevice(name) {
+  flashDevice(name);
+  try {
+    await api('/api/device-action', { name, action: 'identify' });
+    toast(netDevice(name)?.driver === 'sim' ? `${name} is simulated: its block flashes on the canvas` : `Identify sent: ${name}'s LEDs should flash for a few seconds`);
+  } catch (err) { toast(`${name}: ${err.message}`, 'error'); }
+}
+function rebootDialog(name) {
+  const d = netDevice(name); if (!d) return;
+  modal(`<h3>Reboot ${esc(name)}?</h3>
+    <p>Audio to and from ${esc(name)} stops until it has restarted, usually within a minute. Its settings and subscriptions are kept.</p>
+    ${d.driver === 'dante' ? EXPERIMENTAL : ''}`,
+  'Reboot', async () => {
+    try { await api('/api/device-action', { name, action: 'reboot' }); toast(`Reboot sent to ${name}`); }
+    catch (err) { toast(`${name}: ${err.message}`, 'error'); }
+  });
+}
+
 // ---------- object browser ----------
 function renderDevList() {
   const q = $('#dev-search').value.toLowerCase();
@@ -349,12 +412,13 @@ function deviceProps(name, o) {
       <dt>Model</dt><dd>${esc(d.model || '—')}</dd>
       ${d.manufacturer ? `<dt>Maker</dt><dd>${esc(d.manufacturer)}</dd>` : ''}
       <dt>IP address</dt><dd>${esc(d.ip || '—')}</dd>
-      <dt>Sample rate</dt><dd>${d.sampleRate ? `${d.sampleRate / 1000} kHz` : '—'}</dd>
+      ${settable(d) ? '' : `<dt>Sample rate</dt><dd>${d.sampleRate ? `${d.sampleRate / 1000} kHz` : '—'}</dd>
       <dt>Encoding</dt><dd>${d.encoding ? `${d.encoding}-bit PCM` : '—'}</dd>
-      <dt>Latency</dt><dd>${d.latencyMs != null ? `${+d.latencyMs.toFixed(3)} ms` : '—'}</dd>
+      <dt>Latency</dt><dd>${d.latencyMs != null ? `${+d.latencyMs.toFixed(3)} ms` : '—'}</dd>`}
       <dt>Channels</dt><dd>${d.rx.length} rx × ${d.tx.length} tx</dd>
       <dt>Source</dt><dd>${d.driver === 'sim' ? 'Simulator' : d.driver === 'dante' ? 'Dante network' : 'Design file (cached)'}</dd>
     </dl>
+    ${settable(d) ? settingsHtml(name, d) : ''}
     ${clockHtml}
     ${o ? '' : `<button class="wide" data-pcmd="place" data-dev="${esc(name)}">Place on canvas</button>`}
     ${canWrite && !isLocked(name) ? `<button class="wide" data-pcmd="ren-dev" data-dev="${esc(name)}">Rename device on network…</button>` : ''}
@@ -381,6 +445,7 @@ function wireProps(k) {
 
 $('#props').addEventListener('change', (e) => {
   const t = e.target;
+  if (t.dataset.dset) { if (t.value) confirmSetting(t.dataset.dev, t.dataset.dset, Number(t.value)); return; }
   if (t.dataset.sig) {
     const row = t.closest('.sigrow');
     sendSignal(t.dataset.dev, null, row.querySelector('[data-sig="type"]').value, Number(row.querySelector('[data-sig="level"]').value));
@@ -408,6 +473,8 @@ $('#props').addEventListener('click', (e) => {
   if (b.dataset.pcmd === 'wlock') { const [d, n] = splitKey(b.dataset.key); setWireLocked([b.dataset.key], !wireLock(d, n)); renderProps(); }
   if (b.dataset.pcmd === 'place') { setView('canvas'); addDevice(b.dataset.dev); }
   if (b.dataset.pcmd === 'sim-online') api('/api/sim/online', { name: b.dataset.dev, online: b.dataset.on === '1' });
+  if (b.dataset.pcmd === 'identify') identifyDevice(b.dataset.dev);
+  if (b.dataset.pcmd === 'reboot') rebootDialog(b.dataset.dev);
   if (b.dataset.pcmd === 'sig-reset') sendSignal(b.dataset.dev, Object.keys(netDevice(b.dataset.dev)?.signal?.ch || {}).map(Number), 'device', 0);
   if (b.dataset.pcmd === 'ren-dev') renameDeviceDialog(b.dataset.dev);
   if (b.dataset.pcmd === 'ren-ch') renameChannelDialog(b.dataset.dev, b.dataset.side, Number(b.dataset.num));
@@ -438,6 +505,7 @@ function showContextMenu({ x, y, hit, world }) {
       const lockAll = !devs.every(isLocked);
       items.push([`${lockAll ? '🔒 Lock' : '🔓 Unlock'}${devs.length > 1 ? ` ${devs.length} devices` : ' device'}`, () => { setLocked(devs, lockAll); renderProps(); renderChrome(); }]);
       items.push(null);
+      if (settable(netDevice(o.device))) items.push(['Identify (flash its LEDs)', () => identifyDevice(o.device)]);
       items.push(['Rename label…', () => editLabel(o)]);
       items.push(['Disconnect all inputs', () => disconnectDevice(o.device, 'rx')]);
       items.push(['Disconnect all outputs', () => disconnectDevice(o.device, 'tx')]);

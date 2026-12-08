@@ -71,11 +71,14 @@ impl SimDriver {
     pub fn set_external_lookup(&self, f: Lookup) { let _ = self.inner.external.set(f); }
 }
 
-/// 9 = connected, 1 = unresolved (source missing/offline/no such channel).
-fn resolve(i: &Inner, devs: &[Device], tx_device: &str, tx_channel: &str) -> u16 {
-    let ok = |d: &Device| d.online && d.tx.iter().any(|c| c.name == tx_channel);
-    if let Some(d) = devs.iter().find(|d| d.name == tx_device) { return if ok(d) { 9 } else { 1 }; }
-    match i.external.get().and_then(|f| f(tx_device)) { Some(d) if ok(&d) => 9, _ => 1 }
+/// 9 = connected, 1 = unresolved (source missing/offline/no such channel), 14 = sample rates differ.
+fn resolve(i: &Inner, devs: &[Device], tx_device: &str, tx_channel: &str, rx_rate: Option<u32>) -> u16 {
+    let st = |d: &Device| {
+        if !(d.online && d.tx.iter().any(|c| c.name == tx_channel)) { return 1; }
+        match (rx_rate, d.sample_rate) { (Some(a), Some(b)) if a != b => 14, _ => 9 }
+    };
+    if let Some(d) = devs.iter().find(|d| d.name == tx_device) { return st(d); }
+    match i.external.get().and_then(|f| f(tx_device)) { Some(d) => st(&d), _ => 1 }
 }
 
 fn set_status(c: &mut RxCh, s: u16) { c.status = s; c.status_info = status_info(s); }
@@ -113,7 +116,8 @@ impl Driver for SimDriver {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(delay));
             let mut devs = i.devs.lock().unwrap();
-            let status = resolve(&i, &devs, &td, &tc);
+            let rx_rate = devs.iter().find(|d| d.name == rd).and_then(|d| d.sample_rate);
+            let status = resolve(&i, &devs, &td, &tc, rx_rate);
             if let Some(c) = devs.iter_mut().find(|d| d.name == rd).and_then(|d| d.rx.iter_mut().find(|c| c.num == rxn)) {
                 if c.tx_device.as_deref() == Some(&td) && c.tx_channel.as_deref() == Some(&tc) { set_status(c, status); }
             }
@@ -175,9 +179,10 @@ impl Driver for SimDriver {
         let snapshot = devs.clone();
         let mut changed = false;
         for d in devs.iter_mut() {
+            let rx_rate = d.sample_rate;
             for c in d.rx.iter_mut() {
                 if let (Some(td), Some(tc)) = (c.tx_device.clone(), c.tx_channel.clone()) {
-                    let s = resolve(&self.inner, &snapshot, &td, &tc);
+                    let s = resolve(&self.inner, &snapshot, &td, &tc, rx_rate);
                     if s != c.status && c.status != 8 { set_status(c, s); changed = true; }
                 }
             }
@@ -239,6 +244,44 @@ impl Driver for SimDriver {
         }
         (self.inner.notify)();
         Ok(())
+    }
+
+    fn device_setting(&self, name: &str, setting: &str, value: f64) -> Result<bool, String> {
+        use crate::dante_settings as ds;
+        {
+            let mut devs = self.inner.devs.lock().unwrap();
+            let d = devs.iter_mut().find(|d| d.name == name).ok_or("unknown device")?;
+            if !d.online { return Err(format!("{name} is offline")); }
+            match setting {
+                "sampleRate" if ds::SAMPLE_RATES.contains(&(value as u32)) => d.sample_rate = Some(value as u32),
+                "encoding" if ds::ENCODINGS.contains(&(value as u32)) => d.encoding = Some(value as u32),
+                "latency" => { ds::latency_ns(value)?; d.latency_ms = Some(value); }
+                "sampleRate" | "encoding" => return Err(format!("unsupported {setting} {value}")),
+                _ => return Err(format!("unknown setting {setting}")),
+            }
+        }
+        (self.inner.notify)();
+        if setting == "sampleRate" { self.reresolve(); } // subscriptions across sample rates stop
+        Ok(true)
+    }
+
+    fn device_action(&self, name: &str, action: &str) -> Result<(), String> {
+        {
+            let devs = self.inner.devs.lock().unwrap();
+            let d = devs.iter().find(|d| d.name == name).ok_or("unknown device")?;
+            if !d.online { return Err(format!("{name} is offline")); }
+        }
+        match action {
+            "identify" => { (self.inner.log)("info", format!("{name}: identify (simulated: its block flashes on the canvas)")); Ok(()) }
+            "reboot" => {
+                self.set_online(name, false)?;
+                let me = SimDriver { inner: self.inner.clone() };
+                let n = name.to_string();
+                thread::spawn(move || { thread::sleep(Duration::from_secs(5)); let _ = me.set_online(&n, true); });
+                Ok(())
+            }
+            _ => Err(format!("unknown action {action}")),
+        }
     }
 
     fn set_online(&self, name: &str, online: bool) -> Result<(), String> {

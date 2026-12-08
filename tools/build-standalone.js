@@ -65,6 +65,8 @@ ${cjs('sim-driver', rd('lib/sim-driver.js'))}
     'GET /api/meters': async () => sim.meters(),
     'POST /api/clock-preferred': async (b) => { const r = await sim.setPreferredLeader(b.name, !!b.on); log('info', (b.on ? 'Set' : 'Cleared') + ' Preferred Leader on ' + b.name); return { ok: true, verified: !!r.verified }; },
     'POST /api/sim/online': async (b) => { sim.setOnline(b.name, !!b.online); return { ok: true }; },
+    'POST /api/device-setting': async (b) => { await sim.deviceSetting(b.name, b.setting, Number(b.value)); log('info', b.setting + ' on ' + b.name + ' set to ' + b.value); return { ok: true, verified: true }; },
+    'POST /api/device-action': async (b) => { await sim.deviceAction(b.name, b.action); return { ok: true }; },
     'POST /api/sim/signal': async (b) => { sim.setSignal(b.name, Array.isArray(b.channels) ? b.channels.map(Number) : null, b.type, b.level); return { ok: true }; },
   };
   const realFetch = window.fetch.bind(window);
