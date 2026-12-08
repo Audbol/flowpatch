@@ -50,7 +50,7 @@
     <button data-cmd="more" title="Copy/paste, align, pages, export and print">More ▾</button>
   </div>
   <button data-cmd="refresh" title="Re-scan the network">⟳ Scan</button>
-  <button data-cmd="settings" class="native-only" title="Network interface, Dante and simulator settings">⚙ Network</button>
+  <button data-cmd="options" title="Options: canvas, meters, routing check, start-up and appearance (and Network settings in the desktop app)">⚙ Options</button>
   <span class="conn ro" id="ro-badge" hidden title="Read-only mode: FlowPatch will not change routing or names. Change it in Network settings.">READ-ONLY</span>
   <button class="conn clock muted" id="clock-chip" title="Dante clock leader">Clock: —</button>
   <span class="conn" id="conn">connecting…</span>
@@ -86,7 +86,7 @@
       <h3>How to</h3>
       <p><b>Drag</b> an output node ▪ (right edge) onto an input node (left edge) to route.</p>
       <p><b>Drag a box</b> across nodes (or <b>Shift-click</b> them) to select a range, then drag one of them to wire many channels at once. Double-click a node to give it a canvas label.</p>
-      <p><b>Wheel</b> zooms, <b>Space+drag</b> or middle-drag pans. <b>Del</b> removes wires/objects.</p>
+      <p><span id="howto-wheel"><b>Wheel</b> zooms</span>, <b>Space+drag</b> or middle-drag pans. <b>Del</b> removes wires/objects.</p>
       <p>Right-click anything for more.</p>
     </section>
   </aside>

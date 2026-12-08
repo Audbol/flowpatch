@@ -103,6 +103,43 @@ export function deviceColor(name, assign = true) {
 export function setDeviceColor(name, color) { (S.design.colors ||= {})[name] = color; changed(); }
 export const colorWires = () => S.design.colorWires !== false;
 
+// ---------- options: this computer's preferences (⚙ Options), not saved in the design ----------
+// [default, allowed values]; no list means on/off.
+const OPTION_KINDS = {
+  trunkMin: [4, [2, 3, 4, 5, 6, 8]],    // wires in sequence between two devices that are drawn as one trunk
+  arrows: [true],                       // arrowheads on wires
+  trace: [true],                        // hovering a node traces its route and fades the other wires
+  clockBadges: [true],                  // LEADER / FOLLOWER badge in each device header
+  newBlocks: ['all', ['all', 'used']],  // channels shown on a newly placed block
+  grid: [true],                         // grid behind the canvas
+  snap: [true],                         // blocks and annotations move in grid steps
+  wheel: ['zoom', ['zoom', 'pan']],     // mouse wheel zooms, or scrolls (Ctrl + wheel zooms)
+  peakHold: [1.5, [0, 1, 1.5, 3, 10]],  // seconds the meters' peak tick holds (0: no tick)
+  checkSeq: [true],                     // routing check: wires out of sequence
+  checkDup: [true],                     // routing check: one output feeding several inputs of a device
+  startMode: ['last', ['last', 'offline']], // start in the mode used last, or always offline
+};
+export const OPTION_DEFAULTS = Object.fromEntries(Object.entries(OPTION_KINDS).map(([k, [d]]) => [k, d]));
+const optionValue = (k, v) => { const [d, allowed] = OPTION_KINDS[k]; return allowed ? (allowed.includes(v) ? v : d) : typeof v === 'boolean' ? v : d; };
+/** The allowed values of an option, or null for an on/off one. */
+export const optionChoices = (k) => OPTION_KINDS[k]?.[1] || null;
+export const opts = (() => {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('flowpatch.options') || '{}') || {}; } catch (_) {}
+  return Object.fromEntries(Object.keys(OPTION_KINDS).map((k) => [k, optionValue(k, saved[k])]));
+})();
+const saveOptions = () => { try { localStorage.setItem('flowpatch.options', JSON.stringify(opts)); } catch (_) {} };
+/** Change an option (a value it doesn't allow sets its default) and redraw. */
+export function setOption(k, v) {
+  if (!(k in OPTION_KINDS)) return;
+  opts[k] = optionValue(k, v);
+  saveOptions(); emit('options', k); emit('render');
+}
+export function resetOptions() {
+  Object.assign(opts, OPTION_DEFAULTS);
+  saveOptions(); emit('options'); emit('render');
+}
+
 // ---------- channel canvas labels ----------
 // Like a device's canvas label: changes only how a channel appears in this design, never the device.
 export const chLabel = (dev, side, num) => S.design.chLabels?.[dev]?.[side]?.[num] || '';

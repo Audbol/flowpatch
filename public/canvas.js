@@ -1,12 +1,12 @@
 // Tesira-style design canvas: device objects with RX (input) / TX (output) nodes, wires = Dante subscriptions.
-import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken, txKey, splitTxKey, flagName, flagColor, isFlagRoute, flagRoutes, unflagRoutes, hasSide } from './state.js';
+import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken, txKey, splitTxKey, flagName, flagColor, isFlagRoute, flagRoutes, unflagRoutes, hasSide, opts } from './state.js';
 import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage, placedDeviceNames, cleanObject } from './state.js';
 
 const W = 240, HEAD = 36, ROW = 17, PAD = 6, GRID = 10;
 const NS = 'http://www.w3.org/2000/svg';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
-const snap = (v) => Math.round(v / GRID) * GRID;
+const snap = (v) => (opts.snap ? Math.round(v / GRID) * GRID : Math.round(v));
 
 let svg, world, layers, drag = null, spaceDown = false, hoverPin = null, hoverFlag = null;
 
@@ -172,7 +172,6 @@ function wirePath(a, b, stagger) {
 // Many wires between the same two devices are drawn as one thick trunk with a channel count, fanning out to
 // each node at both ends. Click a trunk to show its wires separately (click the count badge to bundle them again).
 // Hovering a node or a fanned wire traces its full route and fades the other wires.
-export const BUNDLE_MIN = 4;
 /** Split wires ({txNum, rxNum}) between two devices into runs in sequence: n -> m, n+1 -> m+1, ...
  *  An output that also feeds another input doesn't break the run it belongs to. */
 export function seqRuns(list) {
@@ -340,7 +339,7 @@ export function render() {
     const wc = colorWires() ? deviceColor(r.txDevice) : null; // wires inherit the source device's colour
     const locked = S.design.wireLocks?.[k] && !lockBroken(k, routes);
     if (locked) badged.add(k);
-    return `<g class="wire st-${r.state}${S.sel.wire === k ? ' selected' : ''}${dirOf(r.txDevice, l.rxDev)}${wc ? ' colored' : ''}${locked ? ' wlocked' : ''}${extra}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${arrows}"/>${locked ? padlock(b.x - 22, b.y) : ''}</g>`;
+    return `<g class="wire st-${r.state}${S.sel.wire === k ? ' selected' : ''}${dirOf(r.txDevice, l.rxDev)}${wc ? ' colored' : ''}${locked ? ' wlocked' : ''}${extra}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/>${opts.arrows ? `<path class="arrow" d="${arrows}"/>` : ''}${locked ? padlock(b.x - 22, b.y) : ''}</g>`;
   };
   const fBottom = focus ? Math.max(...objs().map((o) => objSize(o).h)) : 0;
   const around = (a, b, j) => {
@@ -367,7 +366,7 @@ export function render() {
     // (e.g. 4 -> 5 and 5 -> 4) is split off and drawn as its own wire so it stands out.
     const runs = seqRuns(all);
     const tx = all[0].r.txDevice, rx = all[0].rxDev;
-    const trunked = runs.filter((g) => bundlesOn() && !focus && g.length >= BUNDLE_MIN && tx !== rx);
+    const trunked = runs.filter((g) => bundlesOn() && !focus && g.length >= opts.trunkMin && tx !== rx);
     const loose = runs.filter((g) => !trunked.includes(g));
     const odd = new Set(loose.filter((g) => g.length === 1).map((g) => g[0].k)); // wires that continue no sequence
     for (const g of trunked) {
@@ -426,7 +425,7 @@ export function render() {
     const { h } = objSize(o);
     const status = !d.present ? 'missing' : !d.online ? 'offline' : d.error ? 'error' : 'online';
     const collapsed = o.show === 'used';
-    const ck = d.online ? clockOf(d) : null;
+    const ck = d.online && opts.clockBadges ? clockOf(d) : null;
     const locked = isLocked(o.device);
     const dc = deviceColor(o.device);
     s += `<g class="obj device st-${status}${sel}${locked ? ' locked' : ''}${identifying.get(o.device) > Date.now() ? ' identify' : ''}${o.wires === 'labels' ? ' labels' : ''}" style="--dc:${dc}" data-kind="obj" data-id="${o.id}">
@@ -786,6 +785,12 @@ function connect(fromPins, target, asFlag = false) {
 function onWheel(e) {
   e.preventDefault();
   const r = svg.getBoundingClientRect(); const v = S.design.view;
+  if (opts.wheel === 'pan' && !e.ctrlKey && !e.metaKey) { // the wheel scrolls (Shift: sideways); Ctrl + wheel and pinch zoom
+    const f = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
+    const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX, dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
+    v.x -= dx * f; v.y -= dy * f;
+    render(); emit('view'); changed(); return;
+  }
   const mx = e.clientX - r.left, my = e.clientY - r.top;
   const k = Math.min(3, Math.max(0.15, v.k * Math.exp(-e.deltaY * 0.0015)));
   v.x = mx - (mx - v.x) * (k / v.k); v.y = my - (my - v.y) * (k / v.k); v.k = k;
@@ -837,6 +842,8 @@ export function addDevice(name, x, y) {
     const nd = netDevice(name);
     nd && nd.rx.forEach((c) => { if (c.txDevice && !S.design.routes[rkey(name, c.num)]) S.design.routes[rkey(name, c.num)] = { txDevice: c.txDevice, txChannel: c.txChannel }; });
   }
+  // Options → New blocks show: connected channels only (a device with nothing connected yet shows them all).
+  if (opts.newBlocks === 'used' && [...effectiveRoutes()].some(([k, r]) => splitKey(k)[0] === name || r.txDevice === name)) o.show = 'used';
   S.sel.objects = new Set([o.id]);
   changed(); emit('selection');
   return o;
@@ -1139,6 +1146,7 @@ function flagOfHover(t) {
 // Trace: the full route of the hovered node's (or fanned wire's) wires, drawn on top while the rest fade.
 let traceKey = '';
 function trace(t) {
+  if (!opts.trace) t = null;
   let keys = [];
   if (t?.dataset.kind === 'wire' && t.classList.contains('fan')) keys = [t.dataset.key];
   else if (t?.dataset.kind === 'pin') {
@@ -1157,7 +1165,7 @@ function trace(t) {
   layers.trace.innerHTML = keys.map((k) => {
     const { a, b } = geom.get(k), r = routes.get(k);
     const wc = colorWires() && r ? deviceColor(r.txDevice) : null;
-    return `<g class="wire trace st-${r?.state || 'ok'}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''}><path class="line" d="${wirePath(a, b, 0)}"/><path class="arrow" d="${wireArrows(a, b, 0)}"/></g>`;
+    return `<g class="wire trace st-${r?.state || 'ok'}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''}><path class="line" d="${wirePath(a, b, 0)}"/>${opts.arrows ? `<path class="arrow" d="${wireArrows(a, b, 0)}"/>` : ''}</g>`;
   }).join('');
 }
 function hoverInfo(e) {
@@ -1237,8 +1245,9 @@ function infoHtml(t) {
 // ---------- level meters ----------
 // A bar behind each channel row: -60 dBFS (empty) to 0 dBFS (half the block), green / amber (> -18) / red (> -6).
 // Levels arrive ~25 times a second; the bars are animated like a hardware meter between updates:
-// instant rise, a smooth fall (24 dB/s) and a peak tick that holds for 1.5 s (3 s at clip), then falls.
-const FLOOR = -60, FALL = 24, PEAK_FALL = 30, HOLD = 1500, CLIP_HOLD = 3000;
+// instant rise, a smooth fall (24 dB/s) and a peak tick that holds for 1.5 s (set in Options; at least 3 s at clip), then falls.
+const FLOOR = -60, FALL = 24, PEAK_FALL = 30;
+const hold = (clip) => Math.max(opts.peakHold * 1000, clip ? 3000 : 0); // Options → Peak hold (at least 3 s at clip)
 let lastMeters = {}, meterEls = [], raf = 0, lastT = 0;
 const mstate = new Map(); // "dev|side|num" -> { t: latest dB|null, v: shown dB, p: peak dB, pAt }
 export function setMeters(m) {
@@ -1273,7 +1282,7 @@ function meterFrame(now) {
     else { st.v = Math.max(target, st.v - FALL * dt); busy = true; }
     if (st.v >= st.p) { st.p = st.v; st.pAt = now; }
     else {
-      if (now - st.pAt > (st.p >= -0.5 ? CLIP_HOLD : HOLD)) st.p = Math.max(st.v, st.p - PEAK_FALL * dt);
+      if (now - st.pAt > hold(st.p >= -0.5)) st.p = Math.max(st.v, st.p - PEAK_FALL * dt);
       busy = true;
     }
   }
@@ -1302,7 +1311,7 @@ function drawMeters() {
     const cls = `meter${v <= FLOOR ? '' : zone(v).replace(' clip', ' hot')}`;
     if (cls !== m.cls) { m.cls = cls; m.bar.setAttribute('class', cls); }
     if (!m.tick) continue;
-    const pw = p <= FLOOR + 0.5 ? -1 : Math.max(2, px(p));
+    const pw = !opts.peakHold || p <= FLOOR + 0.5 ? -1 : Math.max(2, px(p));
     if (pw !== m.pw) {
       m.pw = pw;
       if (pw < 0) m.tick.setAttribute('visibility', 'hidden');

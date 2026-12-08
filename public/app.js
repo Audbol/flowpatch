@@ -1,5 +1,5 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagColor, setFlagColor, flagRoutes, unflagRoutes, removeFlag, flagsOf, pruneFlags, hasSide } from './state.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagColor, setFlagColor, flagRoutes, unflagRoutes, removeFlag, flagsOf, pruneFlags, hasSide, opts, setOption, resetOptions, optionChoices } from './state.js';
 import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG, connectToFlag, focusInfo, openFocus, closeFocus, swapFocus, splitDevice, joinDevice } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
@@ -9,12 +9,20 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 let propsDevice = null;
 // ---------- boot ----------
 try { const saved = JSON.parse(localStorage.getItem('flowpatch.design')); if (saved) loadDesign(saved); } catch (_) {}
-S.mode = localStorage.getItem('flowpatch.mode') || 'live';
+S.mode = opts.startMode === 'offline' ? 'offline' : localStorage.getItem('flowpatch.mode') || 'live';
 // Basic / Advanced view (per computer, not saved in the design): Basic hides the advanced controls only;
 // locks, flags, settings and snapshots made in Advanced still apply.
 let uiMode = localStorage.getItem('flowpatch.ui') === 'advanced' ? 'advanced' : 'basic'; // Basic unless this computer chose Advanced
 const adv = () => uiMode === 'advanced';
 document.body.classList.toggle('basic', !adv());
+/** Options that change the page itself: the grid and the mouse wheel hint in How to. */
+function applyOptions() {
+  document.body.classList.toggle('no-grid', !opts.grid);
+  const w = $('#howto-wheel');
+  if (w) w.innerHTML = opts.wheel === 'pan' ? '<b>Wheel</b> scrolls, <b>Ctrl+wheel</b> zooms' : '<b>Wheel</b> zooms';
+}
+applyOptions();
+on('options', applyOptions);
 window.addEventListener('unhandledrejection', (e) => { if (e.reason instanceof Error) toast(e.reason.message, 'error'); });
 initCanvas($('#canvas'));
 initMatrix($('#matrix'));
@@ -110,6 +118,7 @@ async function command(c) {
       changed(); break;
     case 'open': openDesign(); break;
     case 'settings': showSettings(); break;
+    case 'options': showOptions(); break;
     case 'save': saveFile(); break;
     case 'undo': undo(); break;
     case 'redo': redo(); break;
@@ -1052,7 +1061,7 @@ function routingIssues() {
   }
   // wires out of sequence: the other wires between these two devices run in order (n -> m, n+1 -> m+1 ...).
   // A connection shown as a flag was set apart on purpose, so it is not reported.
-  for (const list of pairs.values()) {
+  for (const list of opts.checkSeq ? pairs.values() : []) {
     const runs = seqRuns(list);
     if (!runs.some((g) => g.length >= 2)) continue;
     for (const g of runs) if (g.length === 1 && !isFlagRoute(g[0].k, g[0].r)) {
@@ -1063,7 +1072,7 @@ function routingIssues() {
     }
   }
   // one output feeding several inputs of the same device (usually a doubled patch)
-  for (const [ok, nums] of byOutput) if (nums.length > 1) {
+  for (const [ok, nums] of opts.checkDup ? byOutput : []) if (nums.length > 1) {
     const [tx, txNum, rx] = ok.split('\u0001');
     nums.sort((a, b) => a - b);
     out.push({ id: `dup|${ok}|${nums.join(',')}`, level: 'info', key: rkey(rx, nums[1]),
@@ -1254,6 +1263,62 @@ function loadDesignText(t) {
 }
 
 // ---------- desktop: network settings ----------
+// ---------- options ----------
+/** ⚙ Options: this computer's preferences (they apply at once), plus the design's own wire settings. */
+function showOptions() {
+  const sel = (k, text) => `<select data-opt="${k}">${optionChoices(k).map((v) => `<option value="${v}"${opts[k] === v ? ' selected' : ''}>${esc(text(v))}</option>`).join('')}</select>`;
+  const chk = (k) => `<input type="checkbox" data-opt="${k}"${opts[k] ? ' checked' : ''}>`;
+  const row = (title, hint, ctl, cls = '') => `<div class="optrow${cls}"><div><b>${title}</b>${hint ? `<span class="muted">${hint}</span>` : ''}</div>${ctl}</div>`;
+  const pick = (id, cur, list) => `<select id="${id}">${list.map(([v, t]) => `<option value="${v}"${cur === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+  modal(`<h3>Options</h3><div class="optgrid">
+    <h4>Canvas</h4>
+    ${row('Bundle wires into a trunk from', 'Wires in sequence between two devices (output n ➜ input m, n+1 ➜ m+1 …) are drawn as one trunk', sel('trunkMin', (v) => `${v} wires`))}
+    ${row('Arrowheads on wires', 'Show which way the signal flows', chk('arrows'))}
+    ${row('Trace on hover', 'Hovering a node highlights its whole route and fades the other wires', chk('trace'))}
+    ${row('Clock badges', 'LEADER / FOLLOWER in each device header', chk('clockBadges'))}
+    ${row('New blocks show', 'Channels shown when a device is placed; ▾ on a block changes it later', sel('newBlocks', (v) => (v === 'all' ? 'All channels' : 'Connected channels only')))}
+    ${row('Grid', '', chk('grid'))}
+    ${row('Snap to the grid', 'Blocks and annotations move in 10-pixel steps', chk('snap'))}
+    ${row('Mouse wheel', 'For a trackpad or a mouse that scrolls sideways, choose Scrolls', sel('wheel', (v) => (v === 'zoom' ? 'Zooms' : 'Scrolls (Ctrl + wheel zooms)')))}
+    <h4>Level meters</h4>
+    ${row('Show level meters', 'Signal levels on each channel (the ▮ Meters button)', `<input type="checkbox" id="opt-meters"${S.meters ? ' checked' : ''}>`)}
+    ${row('Peak hold', 'How long the peak tick stays before it falls (at least 3 s at clip)', sel('peakHold', (v) => (v ? `${v} s` : 'No peak tick')))}
+    <h4>Routing check</h4>
+    ${row('Wires out of sequence', 'e.g. Mic 4 ➜ In 5 when the other wires between the two devices run 1:1', chk('checkSeq'))}
+    ${row('One output feeding several inputs of a device', 'Usually a doubled patch', chk('checkDup'))}
+    <h4>Start-up and safety</h4>
+    ${row('Start in', 'Offline: nothing is sent to the network until you choose Live', sel('startMode', (v) => (v === 'last' ? 'The mode used last' : 'Offline design')))}
+    ${row('Confirm every live change', 'Review routing changes before they are sent (the ✔ Confirm button)', `<input type="checkbox" id="opt-confirm"${S.confirm ? ' checked' : ''}>`, ' adv')}
+    <h4>Appearance</h4>
+    ${row('Theme', '', pick('opt-theme', localStorage.getItem('flowpatch.theme') || 'auto', [['auto', 'Follow the system'], ['light', 'Light'], ['dark', 'Dark']]))}
+    ${row('View', 'Basic hides the advanced controls; what Advanced sets still applies', pick('opt-ui', uiMode, [['basic', 'Basic'], ['advanced', 'Advanced']]))}
+    <h4>This design <span class="muted">(saved in the design file)</span></h4>
+    ${row('Wire colours', '', pick('opt-colors', S.design.colorWires !== false ? '1' : '0', [['1', 'Colour of the source device'], ['0', 'Status colours only']]))}
+    ${row('Bundle wires', 'Off: every wire is drawn separately', `<input type="checkbox" id="opt-bundles"${bundlesOn() ? ' checked' : ''}>`)}
+    ${window.FlowPatchNative ? `<h4>Network</h4>${row('Network interface, simulator and read-only mode', 'Also: export diagnostics', '<button type="button" id="opt-net">Network settings…</button>')}` : ''}
+    <p><button type="button" id="opt-reset">Reset options to their defaults</button></p>
+  </div>`, null);
+  const grid = $('.optgrid');
+  grid.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.opt) {
+      const k = t.dataset.opt, list = optionChoices(k);
+      setOption(k, list ? list.find((v) => String(v) === t.value) : t.checked);
+    } else if (t.id === 'opt-confirm') setConfirm(t.checked);
+    else if (t.id === 'opt-meters') setMeterMode(t.checked);
+    else if (t.id === 'opt-theme') { localStorage.setItem('flowpatch.theme', t.value); applyTheme(); render(); }
+    else if (t.id === 'opt-ui') setUi(t.value);
+    else if (t.id === 'opt-colors') { checkpoint(); S.design.colorWires = t.value === '1'; changed(); }
+    else if (t.id === 'opt-bundles') { checkpoint(); S.design.bundleWires = t.checked; changed(); }
+  });
+  $('#opt-net')?.addEventListener('click', () => showSettings());
+  $('#opt-reset').addEventListener('click', () => {
+    resetOptions();
+    grid.querySelectorAll('[data-opt]').forEach((el) => { if (el.type === 'checkbox') el.checked = opts[el.dataset.opt]; else el.value = String(opts[el.dataset.opt]); });
+    toast('Options are back to their defaults');
+  });
+}
+
 async function showSettings() {
   if (!window.FlowPatchNative) return;
   const s = await window.FlowPatchNative.getSettings();

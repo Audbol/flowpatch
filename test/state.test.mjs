@@ -194,4 +194,37 @@ await t('split devices: each half is found on its own page, and design files kee
   assert.ok(!('part' in dropped));
 });
 
+await t('options: saved values are checked, changes are saved, and reset brings back the defaults', async () => {
+  assert.strictEqual(st.opts.trunkMin, 4, 'nothing saved: the defaults');
+  assert.deepStrictEqual({ ...st.opts }, st.OPTION_DEFAULTS);
+  // A fresh copy of the module, on a computer that saved options (some of them of the wrong kind).
+  const store = { 'flowpatch.options': JSON.stringify({ trunkMin: 2, arrows: false, wheel: 'sideways', peakHold: '3', snap: 1, old: true }) };
+  const ls = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+  try {
+    const st2 = await import(`data:text/javascript;base64,${Buffer.from(`${src}\n// options`).toString('base64')}`);
+    const o = st2.opts;
+    assert.strictEqual(o.trunkMin, 2);
+    assert.strictEqual(o.arrows, false);
+    assert.strictEqual(o.wheel, 'zoom', 'a value it does not allow: the default');
+    assert.strictEqual(o.peakHold, 1.5, 'a number saved as text: the default');
+    assert.strictEqual(o.snap, true, 'not a true/false: the default');
+    assert.ok(!('old' in o), 'unknown options are dropped');
+    let redraws = 0; st2.on('render', () => redraws++);
+    st2.setOption('trunkMin', 6);
+    st2.setOption('trunkMin', 7); // not offered: back to the default
+    st2.setOption('peakHold', 0);
+    st2.setOption('nope', 1);
+    assert.strictEqual(o.trunkMin, 4);
+    assert.strictEqual(o.peakHold, 0);
+    assert.strictEqual(redraws, 3);
+    assert.deepStrictEqual(JSON.parse(store['flowpatch.options']), { ...o });
+    assert.deepStrictEqual(st2.optionChoices('wheel'), ['zoom', 'pan']);
+    assert.strictEqual(st2.optionChoices('arrows'), null);
+    st2.resetOptions();
+    assert.deepStrictEqual({ ...o }, st2.OPTION_DEFAULTS);
+    assert.deepStrictEqual(JSON.parse(store['flowpatch.options']), st2.OPTION_DEFAULTS);
+  } finally { globalThis.localStorage = ls; }
+});
+
 console.log(`\n${n} design-model tests passed`);

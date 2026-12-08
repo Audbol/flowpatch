@@ -1,4 +1,4 @@
-# FlowPatch 0.14.2: real Dante network test
+# FlowPatch 0.15.0: real Dante network test
 
 The Dante control code has so far only been tested against simulated devices and synthetic packets.
 This test checks it against real hardware, step by step, from safest to riskiest.
@@ -8,12 +8,12 @@ Write down how the devices are patched first (a screenshot of Dante Controller i
 
 ## Before you start
 
-1. Install `FlowPatch_0.14.2_x64-setup.exe`. If you installed 0.14.0, which was named SignalFlow, uninstall SignalFlow afterwards (Windows Settings → Apps) and leave **Delete the application data** unticked.
+1. Install `FlowPatch_0.15.0_x64-setup.exe`. If you installed 0.14.0, which was named SignalFlow, uninstall SignalFlow afterwards (Windows Settings → Apps) and leave **Delete the application data** unticked.
 2. Connect the PC to the Dante network (primary network port). Dante Controller can stay open alongside it.
 3. Start FlowPatch. If Windows Firewall asks, choose **Allow** for private networks. Without that, discovery and control replies are blocked.
 4. A fresh install starts in **read-only mode** (orange READ-ONLY badge in the toolbar). FlowPatch will only watch the network until you turn that off.
-   - If you installed 0.1.0 before, your old settings are kept, so read-only may be off. Turn it on under **⚙ Network** before you start.
-5. Under **⚙ Network**, pick the network adapter that is on the Dante network. Leave Simulator off. Saving restarts the app.
+   - If you installed 0.1.0 before, your old settings are kept, so read-only may be off. Turn it on under **⚙ Options → Network settings…** before you start.
+5. Under **⚙ Options → Network settings…**, pick the network adapter that is on the Dante network. Leave Simulator off. Saving restarts the app.
 6. Click **Advanced** in the toolbar (next to the theme button). FlowPatch starts in Basic view, which hides device settings, the clock-leader controls, network renames, locks and the event log that later stages use. The choice is remembered.
 
 ## Stage 1: discovery (read-only, safe)
@@ -33,11 +33,11 @@ Write down how the devices are patched first (a screenshot of Dante Controller i
 | 1.11 | Unplug the leader | Within about 10 seconds another device takes over and the chip follows it. If two devices claim leadership at once, the chip turns red: "⚠ 2 clock leaders". |
 | 1.12 | Right-click a device block → **Identify** (experimental; allowed in read-only mode) | The device's LEDs flash for a few seconds, and its block flashes on the canvas. Dante Controller's Identify does the same. |
 
-If anything is wrong at this stage, stop and do **⚙ Network → Export diagnostics…** (see below).
+If anything is wrong at this stage, stop and do **⚙ Options → Network settings… → Export diagnostics…** (see below).
 
 ## Stage 2: routing (turn read-only off)
 
-Go to **⚙ Network**, untick **Read-only mode** and save. Make sure the toolbar says **● Live**.
+Go to **⚙ Options → Network settings…**, untick **Read-only mode** and save. Make sure the toolbar says **● Live**.
 
 | # | Action | Expected |
 |---|---|---|
@@ -50,7 +50,7 @@ Go to **⚙ Network**, untick **Read-only mode** and save. Make sure the toolbar
 | 2.7 | Patch across devices from different manufacturers if you have them | Same results as 2.1 |
 | 2.8 | Turn on **✔ Confirm**, drag a wire | A review appears first; Cancel sends nothing, OK routes it |
 | 2.9 | Lock a device (right-click → Lock), then try to change one of its inputs | FlowPatch refuses with a 🔒 message; Dante Controller shows no change |
-| 2.10 | Click **▮ Meters**, play audio into a device | If the device broadcasts signal presence, its channels show moving bars. Hover a channel's pin to read its level, peak and how many seconds ago the device last sent levels. Bars should no longer blank out between updates. Note which models show levels and which stay empty. After about a minute, the **Event log** has a line *Level meters: &lt;ip&gt; sends levels every … s* for each device — copy those lines. If bars still drop out, **⚙ Network → Export diagnostics…** now includes a few raw heartbeat packets per device. |
+| 2.10 | Click **▮ Meters**, play audio into a device | If the device broadcasts signal presence, its channels show moving bars. Hover a channel's pin to read its level, peak and how many seconds ago the device last sent levels. Bars should no longer blank out between updates. Note which models show levels and which stay empty. After about a minute, the **Event log** has a line *Level meters: &lt;ip&gt; sends levels every … s* for each device — copy those lines. If bars still drop out, **⚙ Options → Network settings… → Export diagnostics…** now includes a few raw heartbeat packets per device. |
 
 ## Stage 2b: choosing the clock leader (experimental — brief audio dropout expected)
 
@@ -96,7 +96,7 @@ If a device refuses, the event log shows the reply code, e.g. `device answered 0
 
 For any step that fails, or looks different from Dante Controller:
 
-1. **⚙ Network → Export diagnostics…** and save the file. It contains the event log, the last few thousand control packets, the device list and your design. It includes device names and IP addresses, but no audio.
+1. **⚙ Options → Network settings… → Export diagnostics…** and save the file. It contains the event log, the last few thousand control packets, the device list and your design. It includes device names and IP addresses, but no audio.
 2. Note the step number, the device make/model and its firmware version (shown in Dante Controller → Device View).
 3. Send both back. The packet recording shows exactly where FlowPatch's protocol handling differs from what the device expects.
 

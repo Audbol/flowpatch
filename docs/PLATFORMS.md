@@ -13,7 +13,7 @@ re-running the failed job on the Actions tab later adds it to the same release.
 | Raspberry Pi 4/5 (64-bit Raspberry Pi OS Bookworm) | `FlowPatch_<ver>_arm64.deb` | Desktop app; or run headless, below. |
 | Android 8+ (phones and tablets) | `FlowPatch_android_app-universal-debug.apk` | Test build: see below. |
 
-Every platform starts in **read-only mode** on a fresh install. Turn it off under **⚙ Network** when you are ready to make changes.
+Every platform starts in **read-only mode** on a fresh install. Turn it off under **⚙ Options → Network settings…** when you are ready to make changes.
 
 ## macOS
 
