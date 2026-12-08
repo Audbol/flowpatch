@@ -18,9 +18,9 @@ jobs:
   test:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
@@ -55,9 +55,9 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "${{ matrix.rust_targets }}" }
       - uses: Swatinem/rust-cache@v2
@@ -82,7 +82,7 @@ jobs:
             [ -d "$app" ] && (cd "$(dirname "$app")" && zip -qry "$GITHUB_WORKSPACE/out/FlowPatch_macos_universal.app.zip" "$(basename "$app")")
           done
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
           path: out/*
@@ -93,10 +93,10 @@ jobs:
     name: android
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 17 }
       # The ubuntu runner ships the Android SDK and NDKs; use them (setup-android's sdkmanager step breaks).
       - name: Android SDK and NDK
@@ -132,7 +132,7 @@ jobs:
           find src-tauri/gen/android -name '*.apk' -path '*outputs*' -exec cp {} out/ \;
           for f in out/*.apk; do mv "$f" "out/FlowPatch_android_$(basename "$f")"; done
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android
           path: out/*
@@ -143,7 +143,7 @@ jobs:
     needs: [desktop, android]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { path: dist, merge-multiple: true }
       - name: Attach installers to the release
         env:
