@@ -109,7 +109,7 @@ function wirePath(a, b, stagger) {
 // Many wires between the same two devices are drawn as one thick trunk with a channel count, fanning out to
 // each node at both ends. Click a trunk to show its wires separately (click the count badge to bundle them again).
 // Hovering a node or a fanned wire traces its full route and fades the other wires.
-export const BUNDLE_MIN = 4;
+export const BUNDLE_MIN = 2;
 export const bundlesOn = () => S.design.bundleWires !== false;
 const expanded = new Set();          // bundle ids drawn as separate wires (this session only)
 let bundleMap = new Map();           // bundle id -> { tx, rx, keys }
