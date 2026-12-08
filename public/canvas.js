@@ -180,7 +180,7 @@ export function render() {
     const asLabels = (ro && ro.wires === 'labels') || (to && to.wires === 'labels');
     if (ro && to && txc && !asLabels) {
       const a = pinPos(to, 'tx', txc.num), b = pinPos(ro, 'rx', rxNum);
-      if (a && b) { lines.push({ k, r, a, b, rxDev, ro, to }); continue; }
+      if (a && b) { lines.push({ k, r, a, b, rxDev, ro, to, txNum: txc.num, rxNum }); continue; }
     }
     // label at the receiving end
     if (ro) {
@@ -208,47 +208,66 @@ export function render() {
     if (locked) badged.add(k);
     return `<g class="wire st-${r.state}${S.sel.wire === k ? ' selected' : ''}${dirOf(r.txDevice, l.rxDev)}${wc ? ' colored' : ''}${locked ? ' wlocked' : ''}${extra}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="wire" data-key="${esc(k)}"><path class="hit" d="${d}"/><path class="line" d="${d}"/><path class="arrow" d="${arrows}"/>${locked ? padlock(b.x - 22, b.y) : ''}</g>`;
   };
-  for (const [id, g] of groups) {
+  // separate wires: spread their vertical runs evenly so they don't sit on top of each other
+  const drawSeparate = (g, extra = () => '') => {
+    if (!g.length) return;
     g.sort((x, y) => x.a.y - y.a.y || x.b.y - y.b.y);
-    for (const l of g) geom.set(l.k, { a: l.a, b: l.b });
-    const big = bundlesOn() && g.length >= BUNDLE_MIN && g[0].r.txDevice !== g[0].rxDev;
-    if (big) bundleMap.set(id, { tx: g[0].r.txDevice, rx: g[0].rxDev, keys: g.map((l) => l.k) });
-    const worst = g.reduce((s, l) => (STATE_RANK[l.r.state] > STATE_RANK[s] ? l.r.state : s), 'ok');
-    const bad = g.filter((l) => l.r.state !== 'ok').length;
-    const label = bad === g.length ? `${g.length} ⚠` : `${g.length}${bad ? ` · ${bad} ⚠` : ''}`;
-    const title = `${g.length} wires: ${g[0].r.txDevice} ➜ ${g[0].rxDev}`;
-    if (!big || expanded.has(id)) {
-      // separate wires: spread their vertical runs evenly so they don't sit on top of each other
-      const span = Math.max(0, Math.min(g.length * 5, Math.abs(g[0].b.x - g[0].a.x) - 60));
-      // wires heading down turn in reverse order (and wires heading up in order), so parallel wires don't cross
-      const down = g.reduce((s, l) => s + l.b.y - l.a.y, 0) > 0;
-      g.forEach((l, j) => {
-        const jj = down ? g.length - 1 - j : j;
-        const stagger = g.length > 1 ? Math.round(-span / 2 + (span * jj) / (g.length - 1)) : 0;
-        w += wireEl(l, wirePath(l.a, l.b, stagger), wireArrows(l.a, l.b, stagger));
-      });
-      if (big) {
-        const ys = g.map((l) => (l.a.y + l.b.y) / 2);
-        badges += countBadge(Math.round((g[0].a.x + g[0].b.x) / 2), Math.min(...ys) - 14, `⇥ ${label}`, ` open${dirOf(g[0].r.txDevice, g[0].rxDev)}`, id, `${title}. Click to bundle them again.`);
-      }
-      continue;
+    const span = Math.max(0, Math.min(g.length * 5, Math.abs(g[0].b.x - g[0].a.x) - 60));
+    // wires heading down turn in reverse order (and wires heading up in order), so parallel wires don't cross
+    const down = g.reduce((s, l) => s + l.b.y - l.a.y, 0) > 0;
+    g.forEach((l, j) => {
+      const jj = down ? g.length - 1 - j : j;
+      const stagger = g.length > 1 ? Math.round(-span / 2 + (span * jj) / (g.length - 1)) : 0;
+      w += wireEl(l, wirePath(l.a, l.b, stagger), wireArrows(l.a, l.b, stagger), extra(l));
+    });
+  };
+  for (const [pair, all] of groups) {
+    for (const l of all) geom.set(l.k, { a: l.a, b: l.b });
+    // a trunk is a contiguous run: output n -> input m, n+1 -> m+1, ... Anything out of sequence
+    // (e.g. 4 -> 5 and 5 -> 4) is split off and drawn as its own wire so it stands out.
+    all.sort((x, y) => x.txNum - y.txNum || x.rxNum - y.rxNum);
+    const runs = [];
+    for (const l of all) {
+      const run = runs[runs.length - 1], prev = run?.[run.length - 1];
+      if (prev && l.txNum === prev.txNum + 1 && l.rxNum === prev.rxNum + 1) run.push(l); else runs.push([l]);
     }
-    // bundle: fans into one trunk and out again
-    const ys = (side) => g.map((l) => l[side].y);
-    const spread = Math.max(Math.max(...ys('a')) - Math.min(...ys('a')), Math.max(...ys('b')) - Math.min(...ys('b')));
-    const c = Math.max(30, Math.min(80, spread * 0.22));
-    const mean = (side) => g.reduce((s, l) => s + l[side].y, 0) / g.length;
-    const p = { x: g[0].a.x + 12 + c, y: Math.round(mean('a')) }, q = { x: g[0].b.x - 12 - c, y: Math.round(mean('b')) };
-    const below = Math.max(g[0].to.y + objSize(g[0].to).h, g[0].ro.y + objSize(g[0].ro).h) + 40;
-    const t = trunkPath(p, q, below);
-    const tw = Math.min(3 + g.length * 0.55, 14);
-    const wc = colorWires() ? deviceColor(g[0].r.txDevice) : null;
-    trunks += `<g class="bundle st-${worst}${dirOf(g[0].r.txDevice, g[0].rxDev)}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="bundle" data-bundle="${esc(id)}"><title>${esc(title)}. Click to show them separately.</title><path class="hit" d="${t.d}" style="stroke-width:${tw + 10}"/><path class="trunk" d="${t.d}" style="stroke-width:${tw}"/></g>`;
-    badges += countBadge(t.mid.x, t.mid.y, label, ` st-${worst}${dirOf(g[0].r.txDevice, g[0].rxDev)}`, id, `${title}. Click to show them separately.`);
-    for (const l of g) w += wireEl(l, fanOut(l.a, p, c) + fanIn(q, l.b, c), wireArrows(l.a, l.b, 0).split('Z')[0] + 'Z', ' fan');
-    // a selected wire inside a bundle is also drawn along its whole route
-    const s = g.find((l) => l.k === S.sel.wire);
-    if (s) w += wireEl(s, wirePath(s.a, s.b, 0), wireArrows(s.a, s.b, 0));
+    const tx = all[0].r.txDevice, rx = all[0].rxDev;
+    const trunked = runs.filter((g) => bundlesOn() && g.length >= BUNDLE_MIN && tx !== rx);
+    const loose = runs.filter((g) => !trunked.includes(g));
+    const odd = new Set(loose.filter((g) => g.length === 1).map((g) => g[0].k)); // wires that continue no sequence
+    for (const g of trunked) {
+      const id = `${pair}\u0001${g[0].rxNum}`;
+      const first = g[0], last = g[g.length - 1];
+      bundleMap.set(id, { tx, rx, keys: g.map((l) => l.k), txFrom: first.txNum, txTo: last.txNum, rxFrom: first.rxNum, rxTo: last.rxNum });
+      const worst = g.reduce((s, l) => (STATE_RANK[l.r.state] > STATE_RANK[s] ? l.r.state : s), 'ok');
+      const bad = g.filter((l) => l.r.state !== 'ok').length;
+      const label = bad === g.length ? `${g.length} ⚠` : `${g.length}${bad ? ` · ${bad} ⚠` : ''}`;
+      const title = `${g.length} wires: ${tx} outputs ${first.txNum}–${last.txNum} ➜ ${rx} inputs ${first.rxNum}–${last.rxNum}`;
+      if (expanded.has(id)) {
+        drawSeparate([...g]);
+        const ys = g.map((l) => (l.a.y + l.b.y) / 2);
+        badges += countBadge(Math.round((g[0].a.x + g[0].b.x) / 2), Math.min(...ys) - 14, `⇥ ${label}`, ` open${dirOf(tx, rx)}`, id, `${title}. Click to bundle them again.`);
+        continue;
+      }
+      // bundle: fans into one trunk and out again
+      const ys = (side) => g.map((l) => l[side].y);
+      const spread = Math.max(Math.max(...ys('a')) - Math.min(...ys('a')), Math.max(...ys('b')) - Math.min(...ys('b')));
+      const c = Math.max(30, Math.min(80, spread * 0.22));
+      const mean = (side) => g.reduce((s, l) => s + l[side].y, 0) / g.length;
+      const p = { x: g[0].a.x + 12 + c, y: Math.round(mean('a')) }, q = { x: g[0].b.x - 12 - c, y: Math.round(mean('b')) };
+      const below = Math.max(g[0].to.y + objSize(g[0].to).h, g[0].ro.y + objSize(g[0].ro).h) + 40;
+      const t = trunkPath(p, q, below);
+      const tw = Math.min(3 + g.length * 0.55, 14);
+      const wc = colorWires() ? deviceColor(tx) : null;
+      trunks += `<g class="bundle st-${worst}${dirOf(tx, rx)}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="bundle" data-bundle="${esc(id)}"><title>${esc(title)}. Click to show them separately.</title><path class="hit" d="${t.d}" style="stroke-width:${tw + 10}"/><path class="trunk" d="${t.d}" style="stroke-width:${tw}"/></g>`;
+      badges += countBadge(t.mid.x, t.mid.y, label, ` st-${worst}${dirOf(tx, rx)}`, id, `${title}. Click to show them separately.`);
+      for (const l of g) w += wireEl(l, fanOut(l.a, p, c) + fanIn(q, l.b, c), wireArrows(l.a, l.b, 0).split('Z')[0] + 'Z', ' fan');
+      // a selected wire inside a bundle is also drawn along its whole route
+      const sl = g.find((l) => l.k === S.sel.wire);
+      if (sl) w += wireEl(sl, wirePath(sl.a, sl.b, 0), wireArrows(sl.a, sl.b, 0));
+    }
+    // wires out of sequence next to a trunk are drawn a little heavier, so they are easy to spot
+    drawSeparate(loose.flat(), (l) => (trunked.length && odd.has(l.k) ? ' loose' : ''));
   }
   layers.wires.innerHTML = trunks + w + badges;
   layers.trace.innerHTML = ''; traceKey = ''; layers.wires.classList.remove('tracing');
@@ -921,7 +940,7 @@ function infoHtml(t) {
     const rows = b.keys.map((k) => { const r = routes.get(k), [, n] = splitKey(k); return r && `<li>${esc(r.txChannel)} ➜ ${n} ${esc(chName(b.rx, 'rx', n))}${r.state !== 'ok' ? ` ${stPill(r)}` : ''}</li>`; }).filter(Boolean);
     const bad = b.keys.filter((k) => routes.get(k)?.state !== 'ok').length;
     return `<div class="wi-flow"><div class="wi-end"><small>FROM</small><b>${esc(b.tx)}</b></div><div class="wi-arrow">➜</div><div class="wi-end"><small>TO</small><b>${esc(b.rx)}</b></div></div>
-      <div class="wi-line"><b>${b.keys.length} wires</b>${bad ? `, <span class="warn">${bad} with a problem</span>` : ', all connected'}</div>
+      <div class="wi-line"><b>${b.keys.length} wires</b>: outputs ${b.txFrom}–${b.txTo} ➜ inputs ${b.rxFrom}–${b.rxTo}${bad ? `, <span class="warn">${bad} with a problem</span>` : ', all connected'}</div>
       <ul>${rows.slice(0, 10).join('')}${rows.length > 10 ? `<li class="muted">and ${rows.length - 10} more</li>` : ''}</ul>
       <div class="wi-line muted">${expanded.has(t.dataset.bundle) ? 'Click to bundle them again' : 'Click to show them separately. Hover a node to trace one wire.'}</div>`;
   }
