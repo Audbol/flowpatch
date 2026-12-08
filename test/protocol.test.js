@@ -115,4 +115,30 @@ t('signal presence meters', () => {
   assert.strictEqual(l.tx.get(1), -6); assert.strictEqual(l.tx.get(2), null); assert.strictEqual(l.rx.get(1), 0);
 });
 
+t('meter levels are kept between level packets while the device heartbeats', () => {
+  const { MeterListener } = require('../lib/dante-meters');
+  const recLen = 0x18 + 4, lv = Buffer.alloc(0x20 + recLen);
+  lv.writeUInt16BE(0xfffe, 0); lv.writeUInt16BE(lv.length, 2);
+  const r = lv.subarray(0x20);
+  r.writeUInt16BE(recLen, 0); r.writeUInt16BE(0x8002, 2); r.writeUInt16BE(4, 4); r.writeUInt16BE(recLen - 12, 6);
+  r.writeUInt16BE(2, 12); r.writeUInt16BE(1, 16); r.writeUInt16BE(0x18, 20); r[0x18] = 12;
+  const hb = Buffer.alloc(0x20); hb.writeUInt16BE(0xfffe, 0); hb.writeUInt16BE(0x20, 2); // heartbeat without levels
+  const logs = [], ml = new MeterListener({ log: (_, m) => logs.push(m) });
+  const realNow = Date.now; let now = 1e6; Date.now = () => now;
+  try {
+    const from = { address: '10.0.0.5' }, send = (b) => ml.sock.emit('message', b, from);
+    send(lv);
+    assert.strictEqual(ml.of('10.0.0.5').tx[1], -6);
+    assert.ok(logs.some((m) => m.includes('hearing levels from 10.0.0.5')));
+    for (let i = 0; i < 8; i++) { now += 1000; send(hb); }
+    assert.ok(ml.of('10.0.0.5'), 'kept: 8 s since the last levels, but heartbeats continue');
+    now += 6000;
+    assert.strictEqual(ml.of('10.0.0.5'), null, 'cleared: no heartbeat for 6 s');
+    send(hb); now += 7000; send(hb);
+    assert.strictEqual(ml.of('10.0.0.5'), null, 'cleared: heartbeats, but no levels for 21 s');
+    send(lv);
+    assert.strictEqual(ml.of('10.0.0.5').at, now);
+  } finally { Date.now = realNow; ml.close(); }
+});
+
 console.log(`\n${n} tests passed`);

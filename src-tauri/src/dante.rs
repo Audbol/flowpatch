@@ -118,7 +118,7 @@ impl DanteDriver {
         }
 
         // Level meters: passive, from the heartbeat multicast
-        match Meters::start(&inner.ifaces, inner.stop.clone()) {
+        match Meters::start(&inner.ifaces, inner.stop.clone(), inner.log.clone(), inner.diag.clone()) {
             Ok(m) => { let _ = inner.meters.set(m); }
             Err(e) => (inner.log)("warn", format!("Level meters unavailable (UDP 8708): {e}")),
         }

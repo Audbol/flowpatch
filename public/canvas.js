@@ -878,12 +878,21 @@ function drawMeters() {
     const pcls = `mpk${zone(p)}`;
     if (pcls !== m.pcls) { m.pcls = pcls; m.tick.setAttribute('class', pcls); }
   }
-  // a pin's hover card shows the live reading
-  const lv = infoEl && !infoEl.hidden && infoEl.querySelector('.wi-level');
+  refreshLevelCard();
+}
+// a pin's hover card shows the live reading (and how old it is, so it also ticks between updates)
+function refreshLevelCard() {
+  const lv = S.meters && infoEl && !infoEl.hidden && infoEl.querySelector('.wi-level');
   if (lv) lv.innerHTML = levelText(lv.dataset.dev, lv.dataset.side, lv.dataset.num);
 }
+setInterval(refreshLevelCard, 250);
 function levelText(dev, side, num) {
   if (!lastMeters[dev]) return 'Level: <span class="muted">no meter data from this device</span>';
+  const at = lastMeters[dev].at;
+  const age = at ? ` <span class="muted">· ${Math.max(0, (Date.now() - at) / 1000).toFixed(1)} s ago</span>` : '';
+  return levelReading(dev, side, num) + age;
+}
+function levelReading(dev, side, num) {
   const st = mstate.get(`${dev}|${side}|${num}`);
   if (!st || st.t == null) return `Level: <span class="muted">no signal</span>${st && st.p > FLOOR ? ` · peak ${st.p.toFixed(1)} dB` : ''}`;
   return `Level: <b>${st.t >= 0 ? 'CLIP 0' : st.t.toFixed(1)} dBFS</b> · peak ${st.p >= 0 ? 'CLIP' : `${st.p.toFixed(1)} dB`}`;

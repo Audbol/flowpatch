@@ -3,7 +3,11 @@
 //! (224.0.0.233, UDP 8708) as record type 0x8002. Layout from the open-source netaudio project
 //! (netaudio-core heartbeat.rs / signal_presence.rs); not yet verified on hardware here.
 //! Level byte: 0 = clipping, 1..252 = -raw/2 dBFS, 253+ = muted / below the floor.
+//!
+//! Devices do not send levels in every heartbeat, and not at a fixed rate, so a device's last levels
+//! are kept for as long as it keeps sending heartbeats (HEARD), up to LEVELS_MAX without a new reading.
 
+use crate::driver::{Diag, Log};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::collections::{BTreeMap, HashMap};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -14,13 +18,19 @@ use std::time::{Duration, Instant};
 
 const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 233);
 const PORT: u16 = 8708;
-const STALE: Duration = Duration::from_millis(2500);
+/// No heartbeat at all for this long: the device is gone, clear its levels.
+const HEARD: Duration = Duration::from_secs(5);
+/// Heartbeats but no level reading for this long: it stopped sending levels, clear them.
+const LEVELS_MAX: Duration = Duration::from_secs(20);
 
 /// Per-channel levels in dBFS (None = silent/muted), keyed by 1-based channel number.
 #[derive(Clone, Debug, Default, serde::Serialize, PartialEq)]
 pub struct Levels {
     pub tx: BTreeMap<u16, Option<f32>>,
     pub rx: BTreeMap<u16, Option<f32>>,
+    /// When these levels were last updated (ms since the epoch); None for simulated devices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 pub fn level_db(raw: u8) -> Option<f32> { match raw { 0 => Some(0.0), 1..=252 => Some(-(raw as f32) / 2.0), _ => None } }
@@ -51,11 +61,19 @@ pub fn parse_signal_presence(b: &[u8]) -> Option<Vec<Levels>> {
     Some(out)
 }
 
-#[derive(Default)]
-pub struct Meters { levels: Mutex<HashMap<Ipv4Addr, (Levels, Instant)>> }
+struct Dev {
+    levels: Levels,
+    heard: Instant,
+    levels_at: Option<Instant>,
+    gaps: Vec<f32>,
+    reported: bool,
+    samples: u8,
+}
+
+pub struct Meters { devs: Mutex<HashMap<Ipv4Addr, Dev>> }
 
 impl Meters {
-    pub fn start(ifaces: &[(String, Ipv4Addr)], stop: Arc<AtomicBool>) -> std::io::Result<Arc<Self>> {
+    pub fn start(ifaces: &[(String, Ipv4Addr)], stop: Arc<AtomicBool>, log: Log, diag: Arc<Diag>) -> std::io::Result<Arc<Self>> {
         let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
         s.set_reuse_address(true)?;
         #[cfg(unix)]
@@ -64,24 +82,49 @@ impl Meters {
         for (_, ip) in ifaces { let _ = s.join_multicast_v4(&GROUP, ip); }
         let sock: UdpSocket = s.into();
         sock.set_read_timeout(Some(Duration::from_millis(500)))?;
-        let me = Arc::new(Self::default());
+        let me = Arc::new(Self { devs: Mutex::new(HashMap::new()) });
         let m = me.clone();
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
             while !stop.load(Ordering::Relaxed) {
                 let Ok((n, std::net::SocketAddr::V4(from))) = sock.recv_from(&mut buf) else { continue };
                 let Some(recs) = parse_signal_presence(&buf[..n]) else { continue };
+                let ip = *from.ip();
+                let now = Instant::now();
+                let mut map = m.devs.lock().unwrap();
+                let d = map.entry(ip).or_insert_with(|| Dev { levels: Levels::default(), heard: now, levels_at: None, gaps: vec![], reported: false, samples: 0 });
+                d.heard = now;
+                // a few raw heartbeats per device go into "Export diagnostics"
+                if d.samples < 4 && (!recs.is_empty() || d.samples < 1) {
+                    d.samples += 1;
+                    diag.push("heartbeat", format!("{ip}:{PORT}"), format!("heartbeat, {} level record(s)", recs.len()), &buf[..n]);
+                }
                 if recs.is_empty() { continue; }
-                let mut map = m.levels.lock().unwrap();
-                let e = map.entry(*from.ip()).or_insert_with(|| (Levels::default(), Instant::now()));
-                for r in recs { e.0.tx.extend(r.tx); e.0.rx.extend(r.rx); }
-                e.1 = Instant::now();
+                if d.levels_at.is_none() {
+                    let (tx, rx) = (recs.iter().map(|r| r.tx.len()).sum::<usize>(), recs.iter().map(|r| r.rx.len()).sum::<usize>());
+                    log("info", format!("Level meters: hearing levels from {ip} ({tx} outputs, {rx} inputs in the first packet)"));
+                }
+                if let Some(prev) = d.levels_at {
+                    if d.gaps.len() < 10 { d.gaps.push(now.duration_since(prev).as_secs_f32()); }
+                }
+                for r in recs { d.levels.tx.extend(r.tx); d.levels.rx.extend(r.rx); }
+                d.levels_at = Some(now);
+                d.levels.at = Some(crate::model::now_ms());
+                if !d.reported && d.gaps.len() >= 10 {
+                    d.reported = true;
+                    let (min, max) = d.gaps.iter().fold((f32::MAX, 0f32), |(a, b), &g| (a.min(g), b.max(g)));
+                    let avg = d.gaps.iter().sum::<f32>() / d.gaps.len() as f32;
+                    log("info", format!("Level meters: {ip} sends levels every {avg:.2} s on average (between {min:.2} and {max:.2} s)"));
+                }
             }
         });
         Ok(me)
     }
     pub fn of(&self, ip: Ipv4Addr) -> Option<Levels> {
-        self.levels.lock().unwrap().get(&ip).filter(|(_, at)| at.elapsed() < STALE).map(|(l, _)| l.clone())
+        let map = self.devs.lock().unwrap();
+        let d = map.get(&ip)?;
+        let fresh = d.heard.elapsed() < HEARD && d.levels_at.map_or(false, |t| t.elapsed() < LEVELS_MAX);
+        fresh.then(|| d.levels.clone())
     }
 }
 
