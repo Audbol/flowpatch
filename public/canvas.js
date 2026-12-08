@@ -299,6 +299,7 @@ export function render() {
   const flagOut = new Map(); // "dev|num" -> [route]: an output's flag routes (any page)
   let w = '';
   const lines = []; // wires drawn as lines: grouped into bundles below
+  const lineTx = new Set(); // "dev|num": outputs with a wire drawn as a line (their labels sit above it)
   for (const [k, r] of routes) {
     const [rxDev, rxNum] = splitKey(k);
     const ro = deviceObj(rxDev, 'rx'), to = deviceObj(r.txDevice, 'tx');
@@ -313,7 +314,7 @@ export function render() {
     const asLabels = (ro && ro.wires === 'labels') || (to && to.wires === 'labels');
     if (ro && to && txc && !asLabels) {
       const a = pinPos(to, 'tx', txc.num), b = pinPos(ro, 'rx', rxNum);
-      if (a && b) { lines.push({ k, r, a, b, rxDev, ro, to, txNum: txc.num, rxNum }); continue; }
+      if (a && b) { lines.push({ k, r, a, b, rxDev, ro, to, txNum: txc.num, rxNum }); lineTx.add(`${r.txDevice}|${txc.num}`); continue; }
     }
     // label at the receiving end
     if (ro) {
@@ -482,7 +483,8 @@ export function render() {
           data: `data-id="${o.id}" data-num="${c.num}" data-tx="${esc(txKey(d.name, c.name))}" data-dev="${esc(d.name)}"` });
         s += f.html; tagX += f.w;
       }
-      if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" data-side="rx" x="${tagX}" y="${y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
+      // An output that also has a wire drawn: its label goes just above the wire instead of on it.
+      if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" data-side="rx" x="${tagX}" y="${lineTx.has(`${d.name}|${c.num}`) ? y - 3 : y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
       s += `<g class="pin tx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="tx" data-num="${c.num}"><rect class="phit" x="${o.x + W - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x + W - 4}" y="${y - 4}" width="8" height="8"/></g>`;
     });
     if (!vis.rx.length && !vis.tx.length) {

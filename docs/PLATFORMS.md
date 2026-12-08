@@ -7,11 +7,12 @@ re-running the failed job on the Actions tab later adds it to the same release.
 
 | Platform | File | Notes |
 |---|---|---|
-| Windows 10/11 (x64) | `FlowPatch_<ver>_x64-setup.exe` (or `.msi`) | Per-user install, no admin needed. |
+| Windows 10/11 (x64) | `FlowPatch_<ver>_x64-setup.exe` (or `.msi`) | Per-user install, no admin needed. Not code-signed yet: if SmartScreen warns, choose **More info → Run anyway**. |
 | macOS 11+ (Intel and Apple Silicon) | `FlowPatch_<ver>_universal.dmg` | Unsigned: see below. |
 | Linux x64 (Ubuntu 22.04+, Debian 12+, Fedora) | `.deb`, `.rpm` or `.AppImage` | See "Linux permissions". |
 | Raspberry Pi 4/5 (64-bit Raspberry Pi OS Bookworm) | `FlowPatch_<ver>_arm64.deb` | Desktop app; or run headless, below. |
 | Android 8+ (phones and tablets) | `FlowPatch_android_app-universal-debug.apk` | Test build: see below. |
+| Any browser (demo) | `FlowPatch_browser-demo.html` | Open it in a browser. Simulated devices only; it never touches a network. |
 
 Every platform starts in **read-only mode** on a fresh install. Turn it off under **⚙ Options → Network settings…** when you are ready to make changes.
 
@@ -56,7 +57,7 @@ A Pi can sit in the rack and serve FlowPatch to a laptop or tablet on the networ
 
 ```sh
 sudo apt install -y nodejs git
-git clone https://github.com/Audbol/flowpatch.git ~/flowpatch   # private repo: sign in with gh, or copy the folder over
+git clone https://github.com/Audbol/flowpatch.git ~/flowpatch
 cd ~/flowpatch
 node server.js --host=0.0.0.0 --read-only       # try it; open http://<pi-address>:8740
 ```

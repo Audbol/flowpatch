@@ -20,7 +20,7 @@ input, select { font: inherit; }
 /* toolbar */
 .toolbar { display: flex; flex-wrap: wrap; row-gap: 6px; align-items: center; gap: 10px; padding: 6px 10px; background: var(--tb); color: var(--tb-ink); }
 .brand { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14px; margin-right: 6px; letter-spacing: .2px; }
-.brand svg { fill: #4f8fd6; stroke: #cfe2f7; stroke-width: 1.4; }
+.brand svg { stroke: #a9d3ff; stroke-width: 1.6; stroke-linecap: round; }
 .toolbar button { white-space: nowrap; background: var(--tb-btn); border: 1px solid #3a4655; border-radius: 4px; padding: 4px 10px; color: var(--tb-ink); }
 .toolbar button:hover { background: var(--tb-btn-h); }
 .tb-group { display: flex; gap: 2px; }
@@ -90,7 +90,7 @@ button.danger { color: var(--err); }
 .device .stripe { fill: var(--soft); }
 .device .ch { font-size: 11px; fill: var(--ch-ink); pointer-events: none; }
 .device .ch .num { fill: var(--muted); font-size: 9.5px; font-variant-numeric: tabular-nums; }
-.device .tag { font-size: 10px; font-style: italic; fill: var(--muted); }
+.device .tag { font-size: 10px; font-style: italic; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; } /* a halo, so a wire under the label doesn't strike it through */
 .device .tag.st-ok { fill: #3d6f55; } .device .tag.st-pending { fill: var(--pend); } .device .tag.st-error { fill: var(--err); } .device .tag.st-warn { fill: var(--warn); }
 .obj.selected .body { stroke: var(--sel); stroke-width: 2; }
 .obj.selected.device .head { filter: brightness(1.12); }
