@@ -347,6 +347,20 @@ button.conn.clock { cursor: pointer; border: 0; font: inherit; }
 .bcount.st-warn rect, .bcount.st-pending rect { stroke: var(--warn); } .bcount.st-error rect { stroke: var(--err); }
 .bcount.open rect { stroke-dasharray: 3 2; }
 .bcount:hover rect { stroke-width: 2.2; }
+.brange { font-size: 9.5px; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.brange.end { text-anchor: end; }
+.brange.sel-other { opacity: .25; }
+/* routing check */
+#issue-count { font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 8px; background: var(--chip); color: var(--muted); vertical-align: middle; }
+#issue-count.warn { background: var(--warn); color: #fff; } #issue-count.error { background: var(--err); color: #fff; }
+.issue-list li { cursor: pointer; align-items: flex-start; }
+.issue-list .ico { font-weight: 400; }
+.issue-list li.lv-error .ico { color: var(--err); } .issue-list li.lv-warn .ico { color: var(--warn); } .issue-list li.lv-info .ico { color: var(--accent); }
+.issue-list .dn { white-space: normal; font-weight: 500; font-size: 12px; }
+.issue-list .ack { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 13px; }
+.issue-list .ack:hover { color: var(--ok); }
+.issue-list li.ok-row { cursor: default; color: var(--ok); }
+.issue-list li.muted-row { cursor: pointer; color: var(--muted); font-size: 11.5px; }
 /* tracing: the hovered node's wires are drawn whole on top; the rest fade */
 #l-wires { transition: opacity .12s; }
 #l-wires.tracing { opacity: .3; }

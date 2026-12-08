@@ -110,6 +110,18 @@ function wirePath(a, b, stagger) {
 // each node at both ends. Click a trunk to show its wires separately (click the count badge to bundle them again).
 // Hovering a node or a fanned wire traces its full route and fades the other wires.
 export const BUNDLE_MIN = 2;
+/** Split wires ({txNum, rxNum}) between two devices into runs in sequence: n -> m, n+1 -> m+1, ...
+ *  An output that also feeds another input doesn't break the run it belongs to. */
+export function seqRuns(list) {
+  const sorted = [...list].sort((a, b) => a.txNum - b.txNum || a.rxNum - b.rxNum);
+  const runs = [], open = new Map(); // "tx|rx" the next wire would need -> run
+  for (const w of sorted) {
+    const key = `${w.txNum}|${w.rxNum}`, run = open.get(key);
+    if (run) { open.delete(key); run.push(w); } else runs.push([w]);
+    open.set(`${w.txNum + 1}|${w.rxNum + 1}`, run || runs[runs.length - 1]);
+  }
+  return runs;
+}
 export const bundlesOn = () => S.design.bundleWires !== false;
 const expanded = new Set();          // bundle ids drawn as separate wires (this session only)
 let bundleMap = new Map();           // bundle id -> { tx, rx, keys }
@@ -127,6 +139,13 @@ function trunkPath(p, q, below) {
   const out = p.x + 24, inn = q.x - 24;
   return { d: `M${p.x} ${p.y}H${out}V${below}H${inn}V${q.y}H${q.x}`, mid: { x: (out + inn) / 2, y: below } };
 }
+/** "Mic 1" + "Mic 8" -> "Mic 1–8"; otherwise "Kick – Snare". */
+function rangeText(a, b) {
+  if (a === b) return a;
+  const m1 = /^(.*?)(\d+)$/.exec(a), m2 = /^(.*?)(\d+)$/.exec(b);
+  return m1 && m2 && m1[1] === m2[1] ? `${a}–${m2[2]}` : `${trunc(a, 14)} – ${trunc(b, 14)}`;
+}
+const chText = (dev, side, num) => chLabel(dev, side, num) || (deviceInfo(dev)[side] || []).find((c) => c.num === num)?.name || `${num}`;
 const countBadge = (x, y, text, cls, id, title) => {
   const w = text.length * 6.6 + 12;
   return `<g class="bcount${cls}" data-kind="bundle" data-bundle="${esc(id)}" transform="translate(${x} ${y})"><title>${esc(title)}</title><rect x="${-w / 2}" y="-8.5" width="${w}" height="17" rx="8.5"/><text y="4">${esc(text)}</text></g>`;
@@ -225,12 +244,7 @@ export function render() {
     for (const l of all) geom.set(l.k, { a: l.a, b: l.b });
     // a trunk is a contiguous run: output n -> input m, n+1 -> m+1, ... Anything out of sequence
     // (e.g. 4 -> 5 and 5 -> 4) is split off and drawn as its own wire so it stands out.
-    all.sort((x, y) => x.txNum - y.txNum || x.rxNum - y.rxNum);
-    const runs = [];
-    for (const l of all) {
-      const run = runs[runs.length - 1], prev = run?.[run.length - 1];
-      if (prev && l.txNum === prev.txNum + 1 && l.rxNum === prev.rxNum + 1) run.push(l); else runs.push([l]);
-    }
+    const runs = seqRuns(all);
     const tx = all[0].r.txDevice, rx = all[0].rxDev;
     const trunked = runs.filter((g) => bundlesOn() && g.length >= BUNDLE_MIN && tx !== rx);
     const loose = runs.filter((g) => !trunked.includes(g));
@@ -261,6 +275,10 @@ export function render() {
       const wc = colorWires() ? deviceColor(tx) : null;
       trunks += `<g class="bundle st-${worst}${dirOf(tx, rx)}${wc ? ' colored' : ''}"${wc ? ` style="--wc:${wc}"` : ''} data-kind="bundle" data-bundle="${esc(id)}"><title>${esc(title)}. Click to show them separately.</title><path class="hit" d="${t.d}" style="stroke-width:${tw + 10}"/><path class="trunk" d="${t.d}" style="stroke-width:${tw}"/></g>`;
       badges += countBadge(t.mid.x, t.mid.y, label, ` st-${worst}${dirOf(tx, rx)}`, id, `${title}. Click to show them separately.`);
+      // which channels the trunk carries, where it leaves the output side and where it reaches the inputs
+      const ly = (y) => Math.round(y - tw / 2 - 4);
+      badges += `<text class="brange${dirOf(tx, rx)}" x="${p.x + 4}" y="${ly(p.y)}">${esc(rangeText(chText(tx, 'tx', first.txNum), chText(tx, 'tx', last.txNum)))}</text>`
+        + `<text class="brange end${dirOf(tx, rx)}" x="${q.x - 4}" y="${ly(q.y)}">${esc(rangeText(chText(rx, 'rx', first.rxNum), chText(rx, 'rx', last.rxNum)))}</text>`;
       for (const l of g) w += wireEl(l, fanOut(l.a, p, c) + fanIn(q, l.b, c), wireArrows(l.a, l.b, 0).split('Z')[0] + 'Z', ' fan');
       // a selected wire inside a bundle is also drawn along its whole route
       const sl = g.find((l) => l.k === S.sel.wire);

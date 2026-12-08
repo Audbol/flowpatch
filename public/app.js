@@ -1,6 +1,6 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor } from './state.js';
-import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor } from './state.js';
+import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
 const $ = (s) => document.querySelector(s);
@@ -149,6 +149,7 @@ function setView(v) {
 function renderChrome() {
   renderPageTabs();
   renderSnapshots();
+  renderIssues();
   renderClockChip();
   document.querySelectorAll('#mode-seg button').forEach((b) => b.classList.toggle('active', b.dataset.mode === S.mode));
   document.querySelectorAll('#view-seg button').forEach((b) => b.classList.toggle('active', b.dataset.view === S.view));
@@ -803,6 +804,94 @@ function captureRoutes(devices) {
   for (const name of devices) for (const c of deviceInfo(name).rx) routes[rkey(name, c.num)] = currentRoute(name, c.num);
   return routes;
 }
+// ---------- routing check: things worth a second look, for devices placed in the design ----------
+// (var and function declarations: renderChrome runs while this module is still loading)
+function chNm(dev, side, num) { return chLabel(dev, side, num) || deviceInfo(dev)[side].find((c) => c.num === num)?.name || `${num}`; }
+var showAcked = false, shownIssues = [];
+function routingIssues() {
+  const routes = effectiveRoutes(), placed = placedDeviceNames(), out = [];
+  const pairs = new Map(), byOutput = new Map(), status = new Map();
+  for (const [k, r] of routes) {
+    const [rx, n] = splitKey(k);
+    if (!placed.has(rx)) continue;
+    const txc = deviceInfo(r.txDevice).tx.find((c) => c.name === r.txChannel);
+    // problems reported by the network, one entry per device pair and kind of problem
+    if (r.state === 'error' || r.state === 'warn' || r.state === 'offline') {
+      const sk = `${r.txDevice}\u0001${rx}\u0001${r.state === 'offline' ? 'offline' : r.label}`;
+      if (!status.has(sk)) status.set(sk, { r, keys: [] });
+      status.get(sk).keys.push(k);
+    }
+    if (lockBroken(k, routes)) {
+      const l = S.design.wireLocks[k];
+      out.push({ id: `lock|${k}|${r.txDevice}|${r.txChannel}`, level: 'error', key: k, text: `Locked wire changed: ${chNm(rx, 'rx', n)} on ${rx}`, sub: `Locked to ${l.txChannel} on ${l.txDevice}, now fed by ${r.txChannel} on ${r.txDevice}` });
+    }
+    if (!txc) continue;
+    const pk = `${r.txDevice}\u0001${rx}`;
+    if (!pairs.has(pk)) pairs.set(pk, []);
+    pairs.get(pk).push({ k, txNum: txc.num, rxNum: n, r, rx });
+    const ok = `${r.txDevice}\u0001${txc.num}\u0001${rx}`;
+    if (!byOutput.has(ok)) byOutput.set(ok, []);
+    byOutput.get(ok).push(n);
+  }
+  for (const { r, keys } of status.values()) {
+    const [rx, n] = splitKey(keys[0]);
+    out.push({ id: `st|${keys.join(',')}|${r.label}`, level: r.state === 'error' ? 'error' : 'warn', key: keys[0],
+      text: keys.length > 1 ? `${keys.length} wires ${r.txDevice} ➜ ${rx}: ${r.state === 'offline' ? 'device offline' : r.label}` : `${chNm(rx, 'rx', n)} on ${rx}: ${r.state === 'offline' ? 'device offline' : r.label}`,
+      sub: keys.length > 1 ? `Inputs ${keys.map((k) => splitKey(k)[1]).join(', ')}` : `Fed by ${r.txChannel} on ${r.txDevice}` });
+  }
+  // wires out of sequence: the other wires between these two devices run in order (n -> m, n+1 -> m+1 ...)
+  for (const list of pairs.values()) {
+    const runs = seqRuns(list);
+    if (!runs.some((g) => g.length >= 2)) continue;
+    for (const g of runs) if (g.length === 1) {
+      const w = g[0];
+      out.push({ id: `seq|${w.k}|${w.r.txDevice}|${w.txNum}`, level: 'warn', key: w.k,
+        text: `Out of sequence: ${chNm(w.r.txDevice, 'tx', w.txNum)} ➜ ${chNm(w.rx, 'rx', w.rxNum)} on ${w.rx}`,
+        sub: `Output ${w.txNum} of ${w.r.txDevice} goes to input ${w.rxNum}; the other wires between these devices run in order` });
+    }
+  }
+  // one output feeding several inputs of the same device (usually a doubled patch)
+  for (const [ok, nums] of byOutput) if (nums.length > 1) {
+    const [tx, txNum, rx] = ok.split('\u0001');
+    nums.sort((a, b) => a - b);
+    out.push({ id: `dup|${ok}|${nums.join(',')}`, level: 'info', key: rkey(rx, nums[1]),
+      text: `${chNm(tx, 'tx', Number(txNum))} on ${tx} feeds ${nums.length} inputs of ${rx}`, sub: `Inputs ${nums.join(', ')}` });
+  }
+  const rank = { error: 0, warn: 1, info: 2 };
+  return out.sort((a, b) => rank[a.level] - rank[b.level]);
+}
+function renderIssues() {
+  const host = $('#issue-list'); if (!host) return;
+  const all = routingIssues(), acked = S.design.ackIssues || {};
+  const open = all.filter((i) => !acked[i.id]), nAcked = all.length - open.length;
+  shownIssues = showAcked ? all : open;
+  const worst = open[0]?.level;
+  const cnt = $('#issue-count');
+  cnt.textContent = open.length || ''; cnt.className = worst === 'error' ? 'error' : worst === 'warn' ? 'warn' : '';
+  const ico = { error: '⛔', warn: '⚠', info: 'ℹ' };
+  const rows = shownIssues.slice(0, 40).map((it, i) => `<li data-issue="${i}" class="lv-${it.level}" title="Click to show it on the canvas"><span class="ico">${ico[it.level]}</span><span class="dn">${esc(it.text)}<small>${esc(it.sub || '')}</small></span>${acked[it.id] ? `<button class="ack" data-unack="${i}" title="Mark as a problem again">↺</button>` : `<button class="ack" data-ack="${i}" title="It's intended: hide it">✓</button>`}</li>`);
+  if (shownIssues.length > 40) rows.push(`<li class="muted-row">and ${shownIssues.length - 40} more</li>`);
+  if (!open.length && !showAcked) rows.push(`<li class="ok-row">✓ No problems found</li>`);
+  if (nAcked) rows.push(`<li class="muted-row" data-toggle-acked>${showAcked ? 'Hide' : 'Show'} ${nAcked} marked as intended</li>`);
+  host.innerHTML = rows.join('');
+}
+$('#issue-list').addEventListener('click', (e) => {
+  if (e.target.closest('[data-toggle-acked]')) { showAcked = !showAcked; renderIssues(); return; }
+  const ack = e.target.closest('[data-ack], [data-unack]');
+  if (ack) {
+    const it = shownIssues[Number(ack.dataset.ack ?? ack.dataset.unack)]; if (!it) return;
+    checkpoint(); S.design.ackIssues ||= {};
+    if (ack.dataset.ack != null) S.design.ackIssues[it.id] = true; else delete S.design.ackIssues[it.id];
+    changed(); return;
+  }
+  const li = e.target.closest('[data-issue]'); if (!li) return;
+  const it = shownIssues[Number(li.dataset.issue)]; if (!it) return;
+  const [dev] = splitKey(it.key);
+  setView('canvas'); focusDevice(dev);
+  if (pageOfDevice(dev) < 0) return;
+  S.sel.objects.clear(); S.sel.wire = it.key; render(); renderProps();
+});
+
 function renderSnapshots() {
   const host = $('#snap-list'); if (!host) return;
   const list = S.design.snapshots || [];
