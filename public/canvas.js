@@ -1,5 +1,5 @@
 // Tesira-style design canvas: device objects with RX (input) / TX (output) nodes, wires = Dante subscriptions.
-import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken } from './state.js';
+import { clockOf , isLocked, objLocked, toast, chLabel, deviceColor, colorWires, lockBroken, txKey, splitTxKey, flagName, isFlagRoute, flagRoutes, unflagRoutes } from './state.js';
 import { S, emit, on, deviceInfo, effectiveRoutes, rkey, splitKey, applyRoutes, checkpoint, changed, uid, netDevice, pageOfDevice, switchPage } from './state.js';
 
 const W = 240, HEAD = 36, ROW = 17, PAD = 6, GRID = 10;
@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 const snap = (v) => Math.round(v / GRID) * GRID;
 
-let svg, world, layers, drag = null, spaceDown = false, hoverPin = null;
+let svg, world, layers, drag = null, spaceDown = false, hoverPin = null, hoverFlag = null;
 
 export function initCanvas(el) {
   svg = el;
@@ -161,6 +161,50 @@ export function flashDevice(name) {
 /** Padlock badge (locked wires; broken = the locked source is no longer what feeds the input). */
 const padlock = (x, y, broken, title) => `<g class="padlock${broken ? ' broken' : ''}" transform="translate(${x} ${y})">${title ? `<title>${esc(title)}</title>` : ''}<rect class="pl-bg" x="-6.5" y="-6.5" width="13" height="13" rx="3"/><path class="pl-sh" d="M-2.2 -0.6V-2.4a2.2 2.2 0 0 1 4.4 0V-0.6"/><rect class="pl-body" x="-3.4" y="-0.8" width="6.8" height="5" rx="1"/></g>`;
 
+// ---------- signal flags ----------
+let measureCtx = null;
+const widthCache = new Map();
+function textW(s) {
+  let w = widthCache.get(s);
+  if (w === undefined) {
+    measureCtx ||= document.createElement('canvas').getContext('2d');
+    measureCtx.font = `600 9.5px ${getComputedStyle(svg).fontFamily || 'sans-serif'}`;
+    w = Math.ceil(measureCtx.measureText(s).width);
+    widthCache.set(s, w);
+  }
+  return w;
+}
+/** A labelled flag in place of a wire, pointing the way the signal flows: an input's flag ends at its node,
+ *  an output's starts at its node. count: inputs using an output's flag (0 = none yet, drawn dashed). */
+function flagEl({ side, x, y, name, count, state, color, sel, data }) {
+  const text = trunc(name, 24) + (count > 1 ? `  ×${count}` : '');
+  const w = textW(text) + 12, H = 6.5, P = 7;
+  let body, cx, stem, total;
+  if (side === 'rx') {
+    const tip = x - 8;
+    body = `M${tip} ${y}L${tip - P} ${y - H}H${tip - P - w}V${y + H}H${tip - P}Z`; cx = tip - P - w / 2; stem = `M${tip} ${y}H${x - 4}`;
+  } else {
+    const st = x + 8;
+    body = `M${st} ${y - H}H${st + w}L${st + w + P} ${y}L${st + w} ${y + H}H${st}Z`; cx = st + w / 2; stem = `M${x + 4} ${y}H${st}`;
+  }
+  total = w + P + 8;
+  const cls = `flag ${side} st-${state}${count === 0 ? ' unused' : ''}${sel ? ' selected' : ''}${color ? ' colored' : ''}`;
+  return { w: total, html: `<g class="${cls}"${color ? ` style="--fc:${color}"` : ''} data-kind="flag" data-side="${side}" data-flag="${esc(name)}" ${data}><path class="fstem" d="${stem}"/><path class="fbody" d="${body}"/><text x="${cx}" y="${y + 3.3}" text-anchor="middle">${esc(text)}</text></g>` };
+}
+/** Light up every flag of one source (hover), or none. */
+let hotTx = null;
+function hotFlags(tk) {
+  if (tk === hotTx) return;
+  hotTx = tk;
+  layers.objects.querySelectorAll('.flag').forEach((el) => el.classList.toggle('hot', !!tk && el.dataset.tx === tk));
+}
+/** Connect inputs [{dev, num}] to the output behind a flag, drawn as that flag. */
+export function connectToFlag(inputs, tk) {
+  const [txDevice, txChannel] = splitTxKey(tk);
+  S.sel.pins = [];
+  return applyRoutes(inputs.map(({ dev, num }) => ({ rxDevice: dev, rxChannel: num, txDevice, txChannel })), { also: flagRoutes });
+}
+
 // ---------- render ----------
 export function render() {
   if (!svg) return;
@@ -188,6 +232,8 @@ export function render() {
   const rxTags = new Map();  // "dev|num" -> {text, state, target}
   const badged = new Set();  // locked wires drawn as lines carry their padlock on the wire itself
   const txTags = new Map();  // "dev|num" -> [{text, target}]
+  const flagIn = new Map();  // "dev|num" -> {k, r, name}: inputs whose connection is drawn as a flag
+  const flagOut = new Map(); // "dev|num" -> [route]: an output's flag routes (any page)
   let w = '';
   const lines = []; // wires drawn as lines: grouped into bundles below
   for (const [k, r] of routes) {
@@ -196,6 +242,11 @@ export function render() {
     const txc = deviceInfo(r.txDevice).tx.find((c) => c.name === r.txChannel);
     if (ro) connectedRx.add(`${rxDev}|${rxNum}`);
     if (to && txc) connectedTx.add(`${r.txDevice}|${txc.num}`);
+    if (isFlagRoute(k, r)) {
+      if (ro) flagIn.set(`${rxDev}|${rxNum}`, { k, r, name: flagName(r.txDevice, r.txChannel) || r.txChannel });
+      if (to && txc) { const key = `${r.txDevice}|${txc.num}`; if (!flagOut.has(key)) flagOut.set(key, []); flagOut.get(key).push(r); }
+      continue;
+    }
     const asLabels = (ro && ro.wires === 'labels') || (to && to.wires === 'labels');
     if (ro && to && txc && !asLabels) {
       const a = pinPos(to, 'tx', txc.num), b = pinPos(ro, 'rx', rxNum);
@@ -288,7 +339,7 @@ export function render() {
     drawSeparate(loose.flat(), (l) => (trunked.length && odd.has(l.k) ? ' loose' : ''));
   }
   layers.wires.innerHTML = trunks + w + badges;
-  layers.trace.innerHTML = ''; traceKey = ''; layers.wires.classList.remove('tracing');
+  layers.trace.innerHTML = ''; traceKey = ''; hotTx = null; layers.wires.classList.remove('tracing');
 
   // objects
   let s = '';
@@ -335,6 +386,12 @@ export function render() {
         s += padlock(o.x + W / 2 - 10, y, broken, broken ? `Locked to ${lk.txDevice} · ${lk.txChannel}, but that is not what feeds this input now. Right-click the input to restore or unlock.` : `Wire locked: ${lk.txDevice} · ${lk.txChannel}`);
       }
       if (tag) s += `<text class="tag st-${tag.state}"${tag.color ? ` style="fill:${tag.color}"` : ''} data-kind="tag" data-dev="${esc(tag.target)}" x="${o.x - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tag.text, 34))} ▸</text>`;
+      const fin = flagIn.get(`${d.name}|${c.num}`);
+      if (fin) {
+        const { k: fk, r: fr } = fin;
+        s += flagEl({ side: 'rx', x: o.x, y, name: fin.name, state: fr.state, color: colorWires() && fr.state === 'ok' ? deviceColor(fr.txDevice) : null, sel: S.sel.wire === fk,
+          data: `data-key="${esc(fk)}" data-tx="${esc(txKey(fr.txDevice, fr.txChannel))}" data-dev="${esc(fr.txDevice)}"` }).html;
+      }
       s += `<g class="pin rx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="rx" data-num="${c.num}"><rect class="phit" x="${o.x - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x - 4}" y="${y - 4}" width="8" height="8"/></g>`;
     });
     vis.tx.forEach((c, idx) => {
@@ -346,7 +403,16 @@ export function render() {
       if (S.meters) s += `<rect class="meter" data-m="${esc(d.name)}|tx|${c.num}" data-r="${o.x + W - 2}" x="${o.x + W - 2}" y="${y + ROW / 2 - 4}" width="0" height="3" rx="1"/><rect class="mpk" x="${o.x + W - 4}" y="${y + ROW / 2 - 4}" width="2" height="3" visibility="hidden"/>`;
       const tl = chLabel(d.name, 'tx', c.num);
       s += `<text class="ch tx${tl ? ' lbl' : ''}" x="${o.x + W - 12}" y="${y + 4}" text-anchor="end">${esc(trunc(tl || c.name, 12))} <tspan class="num">${c.num}</tspan></text>`;
-      if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" x="${o.x + W + 12}" y="${y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
+      let tagX = o.x + W + 12;
+      const fname = flagName(d.name, c.name);
+      if (fname) {
+        const outs = flagOut.get(`${d.name}|${c.num}`) || [];
+        const worst = outs.reduce((st, r) => (STATE_RANK[r.state] > STATE_RANK[st] ? r.state : st), 'ok');
+        const f = flagEl({ side: 'tx', x: o.x + W, y, name: fname, count: outs.length, state: worst, color: colorWires() && worst === 'ok' ? dc : null,
+          data: `data-id="${o.id}" data-num="${c.num}" data-tx="${esc(txKey(d.name, c.name))}" data-dev="${esc(d.name)}"` });
+        s += f.html; tagX += f.w;
+      }
+      if (tags) s += `<text class="tag tx-tag" data-kind="tag" data-dev="${esc(tags[0].target)}" x="${tagX}" y="${y + 4}"><title>${esc(tags.map((t) => t.text).join('\n'))}</title>▸ ${esc(trunc(tags[0].text, 30))}${tags.length > 1 ? ` +${tags.length - 1}` : ''}</text>`;
       s += `<g class="pin tx${on}${ps}" data-kind="pin" data-id="${o.id}" data-side="tx" data-num="${c.num}"><rect class="phit" x="${o.x + W - 9}" y="${y - ROW / 2}" width="18" height="${ROW}"/><rect class="pdot" x="${o.x + W - 4}" y="${y - 4}" width="8" height="8"/></g>`;
     });
     if (!vis.rx.length && !vis.tx.length) {
@@ -375,7 +441,8 @@ function renderOverlay() {
     s += `<rect class="marquee" x="${x}" y="${y}" width="${Math.abs(drag.cur.x - drag.start.x)}" height="${Math.abs(drag.cur.y - drag.start.y)}"/>`;
   }
   layers.overlay.innerHTML = s;
-  layers.objects.querySelectorAll('.pin.target').forEach((p) => p.classList.remove('target'));
+  layers.objects.querySelectorAll('.pin.target, .flag.target').forEach((p) => p.classList.remove('target'));
+  if (hoverFlag) layers.objects.querySelectorAll('.flag').forEach((el) => { if (el.dataset.tx === hoverFlag) el.classList.add('target'); });
   if (hoverPin) {
     const el = layers.objects.querySelector(`.pin[data-id="${hoverPin.obj}"][data-side="${hoverPin.side}"][data-num="${hoverPin.num}"]`);
     el && el.classList.add('target');
@@ -428,7 +495,7 @@ function onPointerUp(e) {
     touches.delete(e.pointerId);
     if (pinch) { if (touches.size < 2) { pinch = null; changed(); } return; }
   }
-  if (e.type === 'pointercancel') { drag = null; hoverPin = null; renderOverlay(); return; }
+  if (e.type === 'pointercancel') { drag = null; hoverPin = null; hoverFlag = null; renderOverlay(); return; }
   onUp(e);
 }
 
@@ -458,6 +525,16 @@ function onDown(e) {
     changed(); return;
   }
   if (h.kind === 'tag') { focusDevice(h.el.dataset.dev); return; }
+  if (h.kind === 'flag') {
+    if (h.side === 'tx') { // an output's flag: drag it onto inputs to connect them with the flag
+      const pin = { obj: h.id, side: 'tx', num: h.num };
+      drag = { type: 'wire', side: 'tx', pin, fromPins: [pin], anchor: pinPos(objById(h.id), 'tx', h.num), cur: p, moved: false, asFlag: true };
+      return;
+    }
+    if (S.sel.wire === h.key && !S.sel.objects.size && !S.sel.pins.length) return; // already selected: keep the element, so a double-click reaches it
+    S.sel.wire = h.key; S.sel.objects.clear(); S.sel.pins = [];
+    render(); emit('selection'); return;
+  }
   if (h.kind === 'resize') {
     const o = objById(h.id); checkpoint();
     drag = { type: 'resize', o, start: p, w: o.w, h: o.h };
@@ -542,8 +619,11 @@ function onMove(e) {
   }
   if (drag.type === 'wire') {
     drag.cur = p; drag.moved = true;
-    const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-kind="pin"]');
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const t = under?.closest('[data-kind="pin"]');
     hoverPin = t && t.dataset.side !== drag.side ? { obj: t.dataset.id, side: t.dataset.side, num: Number(t.dataset.num) } : null;
+    const f = !hoverPin && drag.side === 'rx' ? under?.closest('[data-kind="flag"]') : null;
+    hoverFlag = f ? f.dataset.tx : null;
     renderOverlay(); return;
   }
   if (drag.type === 'marquee') {
@@ -582,8 +662,9 @@ function onUp(e) {
   if (!drag) return;
   const d = drag; drag = null;
   if (d.type === 'wire') {
-    const target = hoverPin; hoverPin = null;
-    if (target) connect(d.fromPins, target);
+    const target = hoverPin, flagTx = hoverFlag; hoverPin = null; hoverFlag = null;
+    if (target) connect(d.fromPins, target, d.asFlag);
+    else if (flagTx) connectToFlag(d.fromPins.map((fp) => ({ dev: objById(fp.obj).device, num: fp.num })), flagTx);
     else if (!d.moved || Math.hypot(d.cur.x - d.anchor.x, d.cur.y - d.anchor.y) < 4) {
       // plain click on a pin = select it
       S.sel.pins = [d.pin]; S.sel.objects.clear(); S.sel.wire = null; emit('selection');
@@ -605,8 +686,9 @@ function onUp(e) {
   if (d.type === 'pan') changed();
 }
 
-/** Wire one or many source nodes onto a target node and the nodes that follow it. */
-function connect(fromPins, target) {
+/** Wire one or many source nodes onto a target node and the nodes that follow it (as flags when asFlag).
+ *  A wire drawn onto an input that showed a flag is a wire again. */
+function connect(fromPins, target, asFlag = false) {
   const tObj = objById(target.obj);
   const tDev = deviceInfo(tObj.device);
   const fObj = objById(fromPins[0].obj);
@@ -622,7 +704,7 @@ function connect(fromPins, target) {
     changes.push({ rxDevice: rxDev.name, rxChannel: rxNum, txDevice: txDev.name, txChannel: txc.name });
   });
   S.sel.pins = [];
-  applyRoutes(changes);
+  applyRoutes(changes, { also: asFlag ? flagRoutes : (ch) => unflagRoutes(ch.map((c) => rkey(c.rxDevice, c.rxChannel)), true) });
 }
 
 function onWheel(e) {
@@ -637,6 +719,11 @@ function onWheel(e) {
 function onDbl(e) {
   const h = hit(e);
   if (h.kind === 'pin') { emit('edit-chlabel', { dev: objById(h.id).device, side: h.side, num: h.num }); return; }
+  if (h.kind === 'flag') {
+    if (h.side === 'rx') focusDevice(h.el.dataset.dev);
+    else emit('context-menu', { x: e.clientX, y: e.clientY, hit: h, world: toWorld(e) });
+    return;
+  }
   if (h.kind === 'obj') {
     const o = objById(h.id);
     if (o.type === 'text' || o.type === 'group' || o.type === 'device') emit('edit-label', o);
@@ -645,7 +732,7 @@ function onDbl(e) {
 
 function onContext(e) {
   e.preventDefault();
-  drag = null; hoverPin = null; hideInfo(); // long-press on touch screens opens the menu: drop the drag it started
+  drag = null; hoverPin = null; hoverFlag = null; hideInfo(); // long-press on touch screens opens the menu: drop the drag it started
   const h = hit(e); const p = toWorld(e);
   emit('context-menu', { x: e.clientX, y: e.clientY, hit: h, world: p });
 }
@@ -897,7 +984,18 @@ function bgColor() {
 
 // ---------- hover card: what is going where ----------
 let infoEl = null, infoKey = '';
-function hideInfo() { if (infoEl && !infoEl.hidden) { infoEl.hidden = true; infoKey = ''; } trace(null); }
+function hideInfo() { if (infoEl && !infoEl.hidden) { infoEl.hidden = true; infoKey = ''; } trace(null); if (layers) hotFlags(null); }
+/** The flag (source tx key) a hovered flag or node belongs to. */
+function flagOfHover(t) {
+  if (!t) return null;
+  if (t.dataset.kind === 'flag') return t.dataset.tx;
+  if (t.dataset.kind !== 'pin') return null;
+  const o = objById(t.dataset.id), num = Number(t.dataset.num);
+  if (o?.type !== 'device') return null;
+  if (t.dataset.side === 'tx') { const ch = deviceInfo(o.device).tx.find((c) => c.num === num)?.name; return ch && flagName(o.device, ch) ? txKey(o.device, ch) : null; }
+  const k = rkey(o.device, num), r = effectiveRoutes().get(k);
+  return isFlagRoute(k, r) ? txKey(r.txDevice, r.txChannel) : null;
+}
 // Trace: the full route of the hovered node's (or fanned wire's) wires, drawn on top while the rest fade.
 let traceKey = '';
 function trace(t) {
@@ -923,12 +1021,14 @@ function trace(t) {
   }).join('');
 }
 function hoverInfo(e) {
-  const t = e.target.closest?.('[data-kind="wire"], [data-kind="pin"], [data-kind="tag"], [data-kind="bundle"]');
+  const t = e.target.closest?.('[data-kind="wire"], [data-kind="pin"], [data-kind="tag"], [data-kind="bundle"], [data-kind="flag"]');
   trace(t && svg.contains(t) ? t : null);
+  hotFlags(t && svg.contains(t) ? flagOfHover(t) : null);
   if (!t || !svg.contains(t)) { hideInfo(); return; }
   infoEl ||= Object.assign(document.createElement('div'), { className: 'wire-info', hidden: true });
   if (!infoEl.isConnected) document.body.append(infoEl);
-  const key = t.dataset.kind === 'pin' ? `p|${t.dataset.id}|${t.dataset.side}|${t.dataset.num}` : t.dataset.kind === 'wire' ? `w|${t.dataset.key}` : t.dataset.kind === 'bundle' ? `b|${t.dataset.bundle}` : `t|${t.dataset.dev}`;
+  const key = t.dataset.kind === 'pin' ? `p|${t.dataset.id}|${t.dataset.side}|${t.dataset.num}` : t.dataset.kind === 'wire' ? `w|${t.dataset.key}` : t.dataset.kind === 'bundle' ? `b|${t.dataset.bundle}`
+    : t.dataset.kind === 'flag' ? `f|${t.dataset.side}|${t.dataset.key || t.dataset.tx}` : `t|${t.dataset.dev}`;
   if (key !== infoKey) {
     infoKey = key;
     const html = infoHtml(t);
@@ -953,6 +1053,19 @@ function infoHtml(t) {
       <div class="wi-end"><small>TO · input ${num}</small><b>${esc(dev)}</b>${esc(chName(dev, 'rx', num))}</div></div>${stPill(r)}${S.design.wireLocks?.[t.dataset.key] && !lockBroken(t.dataset.key, routes) ? ' <span class="pill lockpill">🔒 Locked</span>' : ''}`;
   }
   if (t.dataset.kind === 'tag') return `<div class="wi-title">Click to go to <b>${esc(t.dataset.dev)}</b></div>`;
+  if (t.dataset.kind === 'flag') {
+    const tk = t.dataset.tx, [sd, sc] = splitTxKey(tk);
+    const txc = deviceInfo(sd).tx.find((c) => c.name === sc);
+    const dests = [...routes].filter(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk).map(([k, r]) => [...splitKey(k), r]);
+    const own = t.dataset.side === 'rx' ? routes.get(t.dataset.key) : null;
+    const lk = own && S.design.wireLocks?.[t.dataset.key] && !lockBroken(t.dataset.key, routes);
+    return `<div class="wi-title">⚑ Flag <b>${esc(flagName(sd, sc) || sc)}</b></div>
+      <div class="wi-line">from <b>${esc(sd)}</b> · output ${txc ? txc.num : ''} ${esc(txc ? chName(sd, 'tx', txc.num) : sc)}</div>`
+      + (own ? `<div class="wi-line">➜ input ${splitKey(t.dataset.key)[1]} on <b>${esc(splitKey(t.dataset.key)[0])}</b></div>${stPill(own)}${lk ? ' <span class="pill lockpill">🔒 Locked</span>' : ''}` : '')
+      + (!own && dests.length ? `<div class="wi-line">➜ ${dests.length} input${dests.length > 1 ? 's' : ''}:</div><ul>${dests.slice(0, 8).map(([d, n, r]) => `<li><b>${esc(d)}</b> · ${n} ${esc(chName(d, 'rx', n))}${r.state !== 'ok' ? ` ${stPill(r)}` : ''}</li>`).join('')}${dests.length > 8 ? `<li class="muted">and ${dests.length - 8} more</li>` : ''}</ul>` : '')
+      + (!own && !dests.length ? '<div class="wi-line muted">No inputs use this flag yet.</div>' : '')
+      + `<div class="wi-line muted">${own ? `Double-click to go to ${esc(sd)}. ` + (dests.length > 1 ? `${dests.length} inputs share this flag. ` : '') : 'Drag from the flag to an input to connect it. '}Right-click for options.</div>`;
+  }
   if (t.dataset.kind === 'bundle') {
     const b = bundleMap.get(t.dataset.bundle); if (!b) return '';
     const rows = b.keys.map((k) => { const r = routes.get(k), [, n] = splitKey(k); return r && `<li>${esc(r.txChannel)} ➜ ${n} ${esc(chName(b.rx, 'rx', n))}${r.state !== 'ok' ? ` ${stPill(r)}` : ''}</li>`; }).filter(Boolean);

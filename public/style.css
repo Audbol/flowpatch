@@ -256,6 +256,20 @@ body:not(.view-matrix) .center .canvas { height: calc(100% - 29px); }
 .device .tag[data-kind="tag"] { cursor: pointer; }
 .device .tag[data-kind="tag"]:hover { text-decoration: underline; fill: var(--accent); }
 .device .tag.tx-tag { fill: #4c6a8a; }
+/* signal flags: a labelled flag at each end instead of a wire */
+.flag { cursor: pointer; }
+.flag .fbody { fill: var(--card); stroke: var(--fc, var(--wire)); stroke-width: 1.3; stroke-linejoin: round; }
+.flag .fstem { fill: none; stroke: var(--fc, var(--wire)); stroke-width: 1.4; }
+.flag text { font-size: 9.5px; font-weight: 600; fill: var(--ink); pointer-events: none; }
+.flag.st-warn .fbody, .flag.st-warn .fstem { stroke: var(--warn); }
+.flag.st-error .fbody, .flag.st-error .fstem { stroke: var(--err); }
+.flag.st-pending .fbody, .flag.st-pending .fstem { stroke: var(--pend); }
+.flag.st-pending .fbody { stroke-dasharray: 4 2; }
+.flag.st-offline .fbody, .flag.st-offline .fstem { stroke: #9aa3ad; }
+.flag.unused .fbody { stroke-dasharray: 3 2; } .flag.unused text { fill: var(--muted); }
+.flag:hover .fbody, .flag.hot .fbody { fill: color-mix(in srgb, var(--fc, var(--wire)) 22%, var(--card)); stroke-width: 2; }
+.flag.selected .fbody { stroke: var(--sel); stroke-width: 2.2; }
+.flag.target .fbody { stroke: var(--accent); stroke-width: 2.4; fill: color-mix(in srgb, var(--accent) 22%, var(--card)); }
 .device .sub.empty { fill: var(--muted); font-style: italic; }
 .menu button:disabled { opacity: .4; cursor: default; background: none; }
 .print-host { display: none; }

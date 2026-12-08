@@ -1,6 +1,6 @@
 // App shell: toolbar, object browser, properties, menus, network sync, files.
-import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor } from './state.js';
-import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG } from './canvas.js';
+import { S, on, emit, api, changed, checkpoint, undo, redo, newDesign, loadDesign, computeDiff, sendChanges, deviceInfo, netDevice, placedDeviceNames, effectiveRoutes, splitKey, rkey, applyRoutes, toast, READ_ONLY_MSG, renameDeviceInDesign, renameTxChannelInDesign, pageDeviceNames, pageOfDevice, switchPage, addPage, deletePage, movePage, liveRoute, uid, clockOf, clockSummary, leaderName, setConfirmHook, isLocked, setLocked, wireLock, setWireLocked, lockBroken, lockBreakBy, chLabel, setChLabel, PALETTE, deviceColor, setDeviceColor, txKey, splitTxKey, flagName, isFlagRoute, flagOwner, defaultFlagName, setFlagName, flagRoutes, unflagRoutes, removeFlag } from './state.js';
+import { setMeters, meterOf, initCanvas, render, addDevice, addAnnotation, deleteSelection, disconnectPins, disconnectDevice, wireKeysOfPins, seqRuns, bundleInfo, bundleOfWire, isExpanded, toggleBundle, bundlesOn, zoomToFit, zoomBy, autoArrange, flashDevice, selectAll, viewCenter, focusDevice, copySelection, pasteClipboard, duplicateSelection, alignSelection, pageSVG, connectToFlag } from './canvas.js';
 import { initMatrix, renderMatrix } from './matrix.js';
 
 const $ = (s) => document.querySelector(s);
@@ -439,7 +439,9 @@ function wireProps(k) {
     <dt>From (TX)</dt><dd>${esc(r.txDevice)} · ${esc(r.txChannel)}</dd>
     <dt>To (RX)</dt><dd>${esc(dev)} · ${num} ${esc(rxName || '')}</dd>
     <dt>Status</dt><dd><span class="pill st-${r.state}">${esc(r.label || r.state)}</span></dd>
-    <dt>Lock</dt><dd>${wireLock(dev, num) ? '🔒 Locked' : 'Not locked'}</dd></dl>
+    <dt>Lock</dt><dd>${wireLock(dev, num) ? '🔒 Locked' : 'Not locked'}</dd>
+    <dt>Drawn as</dt><dd>${isFlagRoute(k, r) ? `⚑ Flag “${esc(flagName(r.txDevice, r.txChannel) || r.txChannel)}”` : 'Wire'}</dd></dl>
+    <button class="wide" data-pcmd="wflag" data-key="${esc(k)}">${isFlagRoute(k, r) ? 'Show as wire' : '⚑ Show as flag…'}</button>
     <button class="wide lock-btn${wireLock(dev, num) ? ' active' : ''}" data-pcmd="wlock" data-key="${esc(k)}" title="A locked wire can't be deleted, and its input can't be given another source, until it is unlocked. Saved with the design.">${wireLock(dev, num) ? '🔒 Locked — click to unlock' : '🔓 Lock wire'}</button>
     <button class="wide danger" data-pcmd="del"${wireLock(dev, num) ? ' disabled title="Unlock the wire first"' : ''}>Delete wire</button>`;
 }
@@ -471,6 +473,11 @@ $('#props').addEventListener('click', (e) => {
   if (b.dataset.pcmd === 'del') deleteSelection();
   if (b.dataset.pcmd === 'color') { checkpoint(); setDeviceColor(b.dataset.dev, b.dataset.c); renderProps(); return; }
   if (b.dataset.pcmd === 'lock') { setLocked([b.dataset.dev], !isLocked(b.dataset.dev)); renderProps(); renderChrome(); }
+  if (b.dataset.pcmd === 'wflag') {
+    const r = effectiveRoutes().get(b.dataset.key); if (!r) return;
+    if (isFlagRoute(b.dataset.key, r)) showAsWires([b.dataset.key]); else flagDialog(r.txDevice, r.txChannel, [b.dataset.key]);
+    return;
+  }
   if (b.dataset.pcmd === 'wlock') { const [d, n] = splitKey(b.dataset.key); setWireLocked([b.dataset.key], !wireLock(d, n)); renderProps(); }
   if (b.dataset.pcmd === 'place') { setView('canvas'); addDevice(b.dataset.dev); }
   if (b.dataset.pcmd === 'sim-online') api('/api/sim/online', { name: b.dataset.dev, online: b.dataset.on === '1' });
@@ -488,6 +495,7 @@ function showContextMenu({ x, y, hit, world }) {
     const pins = S.sel.pins.some((p) => p.obj === hit.id && p.side === hit.side && p.num === hit.num) ? S.sel.pins : [{ obj: hit.id, side: hit.side, num: hit.num }];
     items.push(...wireLockItems(wireKeysOfPins(pins)));
     const po = S.design.objects.find((q) => q.id === hit.id);
+    items.push(...flagPinItems(pins, hit, po));
     if (hit.side === 'tx' && netDevice(po?.device)?.driver === 'sim') {
       const nums = pins.filter((p) => p.obj === hit.id && p.side === 'tx').map((p) => p.num);
       items.push([`∿ Simulated signal${nums.length > 1 ? ` on ${nums.length} outputs` : ''}…`, () => signalDialog(po.device, nums)]);
@@ -498,6 +506,7 @@ function showContextMenu({ x, y, hit, world }) {
     const n = b.keys.length;
     items.push([isExpanded(hit.bundle) ? `Bundle these ${n} wires` : `Show the ${n} wires separately`, () => toggleBundle(hit.bundle)]);
     items.push(...wireLockItems(b.keys));
+    items.push([`⚑ Show the ${n} wires as flags`, () => showAsFlags(b.keys)]);
     const free = b.keys.filter((k) => !wireLock(...splitKey(k)));
     items.push([`Disconnect ${free.length === n ? `all ${n} wires` : `${free.length} unlocked wires`}`, () => applyRoutes(free.map((k) => { const [d, num] = splitKey(k); return { rxDevice: d, rxChannel: num, txDevice: null, txChannel: null }; })), free.length > 0]);
   } else if (hit.kind === 'wire') {
@@ -505,6 +514,7 @@ function showContextMenu({ x, y, hit, world }) {
     const [wd, wn] = splitKey(hit.key), locked = !!wireLock(wd, wn);
     items.push([locked ? '🔓 Unlock wire' : '🔒 Lock wire', () => { setWireLocked([hit.key], !locked); renderProps(); }]);
     items.push([locked ? 'Delete wire (unlock it first)' : 'Delete wire', () => deleteSelection(), !locked]);
+    items.push(null, ['⚑ Show as flag…', () => { const r = effectiveRoutes().get(hit.key); if (r) flagDialog(r.txDevice, r.txChannel, [hit.key]); }]);
     const bid = bundleOfWire(hit.key);
     if (bid) items.push(null, [isExpanded(bid) ? `Bundle the ${bundleInfo(bid).keys.length} wires from ${bundleInfo(bid).tx}` : `Show the ${bundleInfo(bid).keys.length} bundled wires separately`, () => toggleBundle(bid)]);
   } else if (hit.kind === 'obj') {
@@ -532,6 +542,24 @@ function showContextMenu({ x, y, hit, world }) {
     items.push(['Remove from this page', () => deleteSelection()]);
   } else if (hit.kind === 'tag') {
     items.push([`Go to ${hit.el.dataset.dev}`, () => focusDevice(hit.el.dataset.dev)]);
+  } else if (hit.kind === 'flag') {
+    const tk = hit.el.dataset.tx, [sd, sc] = splitTxKey(tk), name = flagName(sd, sc) || sc;
+    if (hit.side === 'rx') {
+      S.sel.wire = hit.key; S.sel.objects.clear(); S.sel.pins = []; render();
+      const locked = !!wireLock(...splitKey(hit.key));
+      items.push(['Show as wire', () => showAsWires([hit.key])]);
+      items.push([`Go to ${sd}`, () => focusDevice(sd)]);
+      items.push([`Rename flag “${name}”…`, () => flagDialog(sd, sc)]);
+      items.push(['Connect to another flag…', () => connectFlagDialog([{ dev: splitKey(hit.key)[0], num: splitKey(hit.key)[1] }])]);
+      items.push(null, ...wireLockItems([hit.key]));
+      items.push([locked ? 'Disconnect (unlock it first)' : 'Disconnect', () => deleteSelection(), !locked]);
+    } else {
+      const dests = [...effectiveRoutes()].filter(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk).map(([k]) => k);
+      items.push([`Rename flag “${name}”…`, () => flagDialog(sd, sc)]);
+      items.push([dests.length ? `Remove flag: draw its ${dests.length === 1 ? 'wire' : `${dests.length} wires`} again` : 'Remove flag', () => { checkpoint(); removeFlag(tk); changed(); }]);
+      const devs = [...new Set(dests.map((k) => splitKey(k)[0]))].filter((d) => d !== sd);
+      if (devs.length) items.push(null, ...devs.slice(0, 10).map((d) => [`Go to ${d}`, () => focusDevice(d)]));
+    }
   } else {
     items.push(['Add text label', () => addAnnotation('text', world.x, world.y)]);
     items.push(['Add group box', () => addAnnotation('group', world.x, world.y)]);
@@ -557,8 +585,95 @@ function wireLockItems(keys, what) {
   if (broken.length) items.push([`Restore locked ${broken.length === 1 ? 'source' : `sources (${broken.length})`}`, () => applyRoutes(broken.map((k) => { const [d, num] = splitKey(k); const l = S.design.wireLocks[k]; return { rxDevice: d, rxChannel: num, txDevice: l.txDevice, txChannel: l.txChannel }; }))]);
   return items;
 }
+// ---------- signal flags ----------
+/** Flag items for the right-clicked node(s). */
+function flagPinItems(pins, hit, po) {
+  if (po?.type !== 'device') return [];
+  const routes = effectiveRoutes(), items = [];
+  if (hit.side === 'rx') {
+    const inputs = pins.filter((p) => p.side === 'rx').map((p) => ({ dev: S.design.objects.find((q) => q.id === p.obj)?.device, num: p.num })).filter((p) => p.dev);
+    const keys = inputs.map((p) => rkey(p.dev, p.num));
+    const flagged = keys.filter((k) => isFlagRoute(k, routes.get(k)));
+    const wired = keys.filter((k) => routes.has(k) && !isFlagRoute(k, routes.get(k)));
+    if (wired.length === 1) items.push(['⚑ Show as flag…', () => { const r = routes.get(wired[0]); flagDialog(r.txDevice, r.txChannel, wired); }]);
+    if (wired.length > 1) items.push([`⚑ Show ${wired.length} wires as flags`, () => showAsFlags(wired)]);
+    if (flagged.length) items.push([flagged.length === 1 ? 'Show as wire' : `Show ${flagged.length} flags as wires`, () => showAsWires(flagged)]);
+    if (Object.keys(S.design.flags || {}).length) items.push([inputs.length > 1 ? `⚑ Connect ${inputs.length} inputs to a flag…` : '⚑ Connect to flag…', () => connectFlagDialog(inputs)]);
+  } else {
+    const ch = deviceInfo(po.device).tx.find((c) => c.num === hit.num)?.name;
+    if (!ch) return [];
+    const nm = flagName(po.device, ch);
+    items.push([nm ? `⚑ Rename flag “${nm}”…` : '⚑ Add signal flag…', () => flagDialog(po.device, ch)]);
+    const wires = [...routes].filter(([k, r]) => r.txDevice === po.device && r.txChannel === ch && !isFlagRoute(k, r)).map(([k]) => k);
+    if (wires.length) items.push([`⚑ Show its ${wires.length === 1 ? 'wire' : `${wires.length} wires`} as flags`, () => showAsFlags(wires)]);
+  }
+  return items.length ? [null, ...items, null] : [];
+}
+/** Name or rename an output's flag. With keys (inputs it feeds), also draw those connections as the flag. */
+function flagDialog(dev, ch, keys = []) {
+  const tk = txKey(dev, ch), cur = flagName(dev, ch);
+  const routes = effectiveRoutes();
+  const others = keys.length ? [...routes].filter(([k, r]) => r.txDevice === dev && r.txChannel === ch && !keys.includes(k) && !isFlagRoute(k, r)).map(([k]) => k) : [];
+  const txc = deviceInfo(dev).tx.find((c) => c.name === ch);
+  const title = keys.length ? 'Show the wire as a flag' : cur ? 'Rename flag' : 'Add a signal flag';
+  modal(`<h3>${title}</h3>
+    <p class="muted">Source: <b>${esc(dev)}</b> · output ${txc ? txc.num : ''} ${esc(ch)}. ${keys.length ? 'The wire is replaced by a flag at each end. ' : ''}To connect more inputs to it, drag from the output's flag to an input, or right-click an input → Connect to flag.</p>
+    <label>Flag name<input id="flag-name" value="${esc(cur || defaultFlagName(dev, ch))}" maxlength="40" spellcheck="false"></label>
+    ${others.length ? `<label><input type="checkbox" id="flag-all" style="display:inline;width:auto"> Also show the other ${others.length} wire${others.length > 1 ? 's' : ''} from this output as the flag</label>` : ''}
+    <p class="warn" id="flag-err" hidden></p>`,
+  'OK', () => {
+    const name = $('#flag-name').value.trim(), err = $('#flag-err');
+    const fail = (msg) => { err.textContent = msg; err.hidden = false; $('#flag-name').focus(); return false; };
+    if (!name) return fail('Enter a name for the flag.');
+    const owner = flagOwner(name, tk);
+    if (owner) { const [od, oc] = splitTxKey(owner); return fail(`“${name}” is already the flag of ${od} · ${oc}. Flag names must be unique.`); }
+    checkpoint();
+    setFlagName(dev, ch, name);
+    const all = [...keys, ...($('#flag-all')?.checked ? others : [])];
+    flagRoutes(all.map((k) => { const [d, n] = splitKey(k); return { rxDevice: d, rxChannel: n, txDevice: dev, txChannel: ch }; }));
+    changed();
+  });
+  setTimeout(() => { $('#flag-name').focus(); $('#flag-name').select(); }, 0);
+}
+/** Draw these connections (input keys) as flags, each named after its source. */
+function showAsFlags(keys) {
+  const routes = effectiveRoutes();
+  const list = keys.map((k) => { const r = routes.get(k); if (!r) return null; const [d, n] = splitKey(k); return { rxDevice: d, rxChannel: n, txDevice: r.txDevice, txChannel: r.txChannel }; }).filter(Boolean);
+  if (!list.length) return;
+  checkpoint(); flagRoutes(list); changed();
+  if (list.length > 1) toast(`${list.length} wires are now flags. Right-click a flag to rename it.`, 'info');
+}
+function showAsWires(keys) { checkpoint(); unflagRoutes(keys); changed(); }
+/** Pick a flag and connect these inputs [{dev, num}] to its source, drawn as the flag. */
+function connectFlagDialog(inputs) {
+  const flags = Object.entries(S.design.flags || {}).map(([tk, name]) => ({ tk, name, src: splitTxKey(tk) }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (!flags.length || !inputs.length) return;
+  const r0 = inputs.length === 1 ? effectiveRoutes().get(rkey(inputs[0].dev, inputs[0].num)) : null;
+  const curTk = r0 ? txKey(r0.txDevice, r0.txChannel) : '';
+  const opts = (q) => flags.map((f, i) => [f, i]).filter(([f]) => !q || `${f.name} ${f.src[0]} ${f.src[1]}`.toLowerCase().includes(q))
+    .map(([f, i]) => `<option value="${i}">${esc(f.name)}   —   ${esc(f.src[0])} · ${esc(f.src[1])}</option>`).join('');
+  modal(`<h3>Connect ${inputs.length === 1 ? `input ${inputs[0].num} on ${esc(inputs[0].dev)}` : `${inputs.length} inputs`} to a flag</h3>
+    ${flags.length > 6 ? '<input id="flag-filter" placeholder="Filter flags" spellcheck="false">' : ''}
+    <select id="flag-pick" size="${Math.min(10, Math.max(3, flags.length))}">${opts('')}</select>
+    <p class="muted">${inputs.length > 1 ? 'Every one of these inputs gets the same source. ' : ''}The connection is drawn as the flag, not as a wire.</p>`,
+  'Connect', () => {
+    const f = flags[$('#flag-pick').value];
+    if (!f) return false;
+    connectToFlag(inputs, f.tk);
+  });
+  const pick = $('#flag-pick');
+  pick.value = String(Math.max(0, flags.findIndex((f) => f.tk === curTk)));
+  pick.ondblclick = () => $('#modal [data-m="ok"]').click();
+  const filter = $('#flag-filter');
+  if (filter) {
+    filter.oninput = () => { pick.innerHTML = opts(filter.value.trim().toLowerCase()); pick.selectedIndex = 0; };
+    setTimeout(() => filter.focus(), 0);
+  } else setTimeout(() => pick.focus(), 0);
+}
 function hideMenu() { $('#menu').hidden = true; }
 function openMenu(items, x, y) {
+  items = items.filter((it, i, a) => it || (i > 0 && a[i - 1] && a.slice(i + 1).some(Boolean)));
   const m = $('#menu');
   m.innerHTML = items.map((it, i) => (it ? `<button data-i="${i}"${it[2] === false ? ' disabled' : ''}>${esc(it[0])}</button>` : '<hr>')).join('');
   m.hidden = false;
@@ -839,11 +954,12 @@ function routingIssues() {
       text: keys.length > 1 ? `${keys.length} wires ${r.txDevice} ➜ ${rx}: ${r.state === 'offline' ? 'device offline' : r.label}` : `${chNm(rx, 'rx', n)} on ${rx}: ${r.state === 'offline' ? 'device offline' : r.label}`,
       sub: keys.length > 1 ? `Inputs ${keys.map((k) => splitKey(k)[1]).join(', ')}` : `Fed by ${r.txChannel} on ${r.txDevice}` });
   }
-  // wires out of sequence: the other wires between these two devices run in order (n -> m, n+1 -> m+1 ...)
+  // wires out of sequence: the other wires between these two devices run in order (n -> m, n+1 -> m+1 ...).
+  // A connection shown as a flag was set apart on purpose, so it is not reported.
   for (const list of pairs.values()) {
     const runs = seqRuns(list);
     if (!runs.some((g) => g.length >= 2)) continue;
-    for (const g of runs) if (g.length === 1) {
+    for (const g of runs) if (g.length === 1 && !isFlagRoute(g[0].k, g[0].r)) {
       const w = g[0];
       out.push({ id: `seq|${w.k}|${w.r.txDevice}|${w.txNum}`, level: 'warn', key: w.k,
         text: `Out of sequence: ${chNm(w.r.txDevice, 'tx', w.txNum)} ➜ ${chNm(w.rx, 'rx', w.rxNum)} on ${w.rx}`,

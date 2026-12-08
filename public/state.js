@@ -21,7 +21,7 @@ export function newPage(name) { return { id: Math.random().toString(36).slice(2,
 
 /** Design format v2: several canvas pages share one routing table. */
 export function newDesign() {
-  return withPageAccessors({ format: 'flowpatch-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, wireLocks: {}, chLabels: {}, colors: {} });
+  return withPageAccessors({ format: 'flowpatch-design', version: 2, name: 'Untitled design', pages: [newPage('Page 1')], page: 0, routes: {}, cache: {}, snapshots: [], locks: {}, wireLocks: {}, chLabels: {}, colors: {}, flags: {}, flagged: {} });
 }
 
 /** design.objects / design.view always mean "the current page" (not saved: non-enumerable). */
@@ -234,7 +234,7 @@ export function computeDiff(lockedOut = []) {
 }
 
 // ---------- undo ----------
-const snap = () => JSON.stringify({ pages: S.design.pages, page: S.design.page, routes: S.design.routes, snapshots: S.design.snapshots });
+const snap = () => JSON.stringify({ pages: S.design.pages, page: S.design.page, routes: S.design.routes, snapshots: S.design.snapshots, flags: S.design.flags, flagged: S.design.flagged });
 export function checkpoint() {
   S.history.push(snap()); if (S.history.length > 200) S.history.shift();
   S.future = [];
@@ -276,6 +276,7 @@ function restore(s) {
     if (prev[k]) v.routes[k] = prev[k]; else delete v.routes[k];
   }
   S.design.pages = v.pages; S.design.page = Math.min(v.page, v.pages.length - 1); S.design.routes = v.routes; S.design.snapshots = v.snapshots || [];
+  S.design.flags = v.flags || {}; S.design.flagged = v.flagged || {};
   if (S.mode === 'live') {
     // push any routing difference the undo introduced back to the network
     const changes = routeDiff(prev, v.routes);
@@ -294,8 +295,9 @@ let confirmHook = null;
 export function setConfirmHook(fn) { confirmHook = fn; }
 const needsConfirm = () => S.confirm && S.mode === 'live' && !!confirmHook;
 
-/** opts.confirmed: the caller already showed the user a review of these exact changes. Returns false if cancelled. */
-export async function applyRoutes(changes, { record = true, confirmed = false } = {}) {
+/** opts.confirmed: the caller already showed the user a review of these exact changes. Returns false if cancelled.
+ *  opts.also(changes): a design change made with the routes (same undo step), given the changes that went ahead. */
+export async function applyRoutes(changes, { record = true, confirmed = false, also = null } = {}) {
   if (!changes.length) return;
   changes = withoutLocked(changes);
   if (!changes.length) { emit('render'); return false; }
@@ -310,6 +312,7 @@ export async function applyRoutes(changes, { record = true, confirmed = false } 
     if (c.txDevice) S.design.routes[k] = { txDevice: c.txDevice, txChannel: c.txChannel };
     else delete S.design.routes[k];
   }
+  if (also) also(changes);
   changed();
   if (S.mode === 'live') {
     const r = await sendChanges(changes.filter((c) => netDevice(c.rxDevice)?.online));
@@ -349,6 +352,11 @@ export function renameDeviceInDesign(oldName, newName) {
     wl[rkey(dev === oldName ? newName : dev, num)] = l.txDevice === oldName ? { ...l, txDevice: newName } : l;
   }
   d.wireLocks = wl;
+  const fl = {}, fd = {};
+  const reTx = (tk) => { const [dev, ch] = splitTxKey(tk); return dev === oldName ? txKey(newName, ch) : tk; };
+  for (const [tk, name] of Object.entries(d.flags || {})) fl[reTx(tk)] = name;
+  for (const [k, tk] of Object.entries(d.flagged || {})) { const [dev, num] = splitKey(k); fd[rkey(dev === oldName ? newName : dev, num)] = reTx(tk); }
+  d.flags = fl; d.flagged = fd;
   if (d.cache[oldName]) { d.cache[newName] = d.cache[oldName]; delete d.cache[oldName]; }
   for (const snap of d.snapshots || []) {
     const sr = {};
@@ -365,6 +373,61 @@ export function renameDeviceInDesign(oldName, newName) {
 export function renameTxChannelInDesign(device, oldName, newName) {
   for (const r of Object.values(S.design.routes)) if (r.txDevice === device && r.txChannel === oldName) r.txChannel = newName;
   for (const l of Object.values(S.design.wireLocks || {})) if (l.txDevice === device && l.txChannel === oldName) l.txChannel = newName;
+  const from = txKey(device, oldName), to = txKey(device, newName), d = S.design;
+  if (d.flags?.[from] !== undefined) { d.flags[to] = d.flags[from]; delete d.flags[from]; }
+  for (const k of Object.keys(d.flagged || {})) if (d.flagged[k] === from) d.flagged[k] = to;
+}
+
+// ---------- signal flags ----------
+// Q-SYS-style: a named flag on an output stands in for its wires. design.flags names an output's flag;
+// design.flagged marks an input whose connection is drawn as a flag, and to which source (so a re-patch to
+// another source draws a normal wire again).
+export const txKey = (dev, ch) => `${dev}\u0001${ch}`;
+export const splitTxKey = (tk) => { const i = tk.indexOf('\u0001'); return [tk.slice(0, i), tk.slice(i + 1)]; };
+export const flagName = (dev, ch) => S.design.flags?.[txKey(dev, ch)] || '';
+/** Is this route (rx key -> {txDevice, txChannel}) drawn as a flag? */
+export const isFlagRoute = (k, r) => !!r && S.design.flagged?.[k] === txKey(r.txDevice, r.txChannel);
+/** The output (tx key) that already uses this flag name, other than `except`. Names are unique, case aside. */
+export function flagOwner(name, except) {
+  const n = String(name).trim().toLowerCase();
+  return Object.keys(S.design.flags || {}).find((tk) => tk !== except && S.design.flags[tk].trim().toLowerCase() === n) || null;
+}
+/** A free flag name for an output: its canvas label (or channel name), with the device added if taken. */
+export function defaultFlagName(dev, ch) {
+  const c = deviceInfo(dev).tx.find((x) => x.name === ch);
+  const base = (c && chLabel(dev, 'tx', c.num)) || ch, own = txKey(dev, ch);
+  if (!flagOwner(base, own)) return base;
+  const alt = `${base} · ${dev}`;
+  for (let i = 1; ; i++) if (!flagOwner(i > 1 ? `${alt} ${i}` : alt, own)) return i > 1 ? `${alt} ${i}` : alt;
+}
+/** Name (or rename) an output's flag. Caller checkpoints. */
+export function setFlagName(dev, ch, name) {
+  S.design.flags ||= {};
+  S.design.flags[txKey(dev, ch)] = name.trim();
+}
+/** Draw routes as flags: [{rxDevice, rxChannel, txDevice, txChannel}] (route changes or current routes). Caller checkpoints. */
+export function flagRoutes(list) {
+  S.design.flags ||= {}; S.design.flagged ||= {};
+  for (const c of list) {
+    if (!c.txDevice) continue;
+    const tk = txKey(c.txDevice, c.txChannel);
+    S.design.flags[tk] ||= defaultFlagName(c.txDevice, c.txChannel);
+    S.design.flagged[rkey(c.rxDevice, c.rxChannel)] = tk;
+  }
+}
+/** Draw these inputs' connections as wires again. An output left with no flag routes loses its flag
+ *  (unless keepNames). Caller checkpoints. */
+export function unflagRoutes(keys, keepNames = false) {
+  const touched = new Set();
+  for (const k of keys) { if (S.design.flagged?.[k]) touched.add(S.design.flagged[k]); delete S.design.flagged?.[k]; }
+  if (keepNames) return;
+  const routes = effectiveRoutes();
+  for (const tk of touched) if (![...routes].some(([k, r]) => isFlagRoute(k, r) && txKey(r.txDevice, r.txChannel) === tk)) delete S.design.flags[tk];
+}
+/** Remove an output's flag: its flag routes are drawn as wires again. Caller checkpoints. */
+export function removeFlag(tk) {
+  for (const k of Object.keys(S.design.flagged || {})) if (S.design.flagged[k] === tk) delete S.design.flagged[k];
+  delete S.design.flags?.[tk];
 }
 
 // ---------- persistence ----------
@@ -393,6 +456,8 @@ export function loadDesign(obj) {
   o.wireLocks ||= {};
   o.chLabels ||= {};
   o.colors ||= {};
+  o.flags ||= {};
+  o.flagged ||= {};
   S.design = withPageAccessors(o);
   S.history = []; S.future = [];
   S.sel.objects.clear(); S.sel.wire = null; S.sel.pins = [];
