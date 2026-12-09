@@ -30,6 +30,8 @@ pub struct RxCh {
 pub struct Device {
     pub name: String,
     pub driver: &'static str,
+    /// "dante" or "avb": which network the device's audio travels on (simulated devices imitate one of them).
+    pub protocol: &'static str,
     pub ip: String,
     pub port: u16,
     pub model: String,
@@ -49,6 +51,48 @@ pub struct Device {
     /// Simulated devices only: the test signal on their outputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal: Option<SimSignal>,
+    /// AVB devices only: identity, gPTP and streams.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avb: Option<AvbInfo>,
+}
+
+/// What FlowPatch knows about an AVB (IEEE 1722.1) device beyond its channels.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AvbInfo {
+    pub entity_id: String,
+    pub mac: String,
+    /// Answers with Milan's extended stream information.
+    pub milan: bool,
+    pub firmware: String,
+    pub serial: String,
+    pub group: String,
+    /// The gPTP grandmaster the device follows (often an AVB switch), as an EUI-64.
+    pub gptp_grandmaster: String,
+    pub gptp_domain: u8,
+    pub inputs: Vec<AvbStream>,
+    pub outputs: Vec<AvbStream>,
+}
+
+/// One AVB stream input (listener) or output (talker).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AvbStream {
+    pub index: u16,
+    pub name: String,
+    pub format: String,
+    pub channels: u16,
+    /// The device channels this stream carries (receive channels for inputs, transmit channels for outputs).
+    pub first_ch: Option<u16>,
+    pub last_ch: Option<u16>,
+    /// Inputs: the talker device and stream it is bound to.
+    pub talker: Option<String>,
+    pub talker_stream: Option<String>,
+    /// Outputs: how many listener streams FlowPatch can see bound to it.
+    pub listeners: u16,
+    /// "ok", "warn", "error" or "none"
+    pub state: &'static str,
+    pub status: String,
 }
 
 /// Test signal on a simulated device's outputs: a device-wide setting and per-channel overrides.
@@ -91,7 +135,16 @@ pub struct Snapshot {
     pub clock_leaders: Vec<ClockLeader>,
     /// Whether passive PTP listening is running (false: port in use or no interface).
     pub clock_listening: bool,
+    /// AVB discovery: whether it is running, and on which adapter or why not (None = turned off).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avb: Option<AvbStatus>,
     pub t: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AvbStatus {
+    pub running: bool,
+    pub message: String,
 }
 
 /// Control-protocol health for one device (live Dante devices only).

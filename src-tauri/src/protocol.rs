@@ -38,6 +38,13 @@ pub fn status_info(code: u16) -> StatusInfo {
         9 => ("Connected (unicast)", "ok"),
         10 => ("Connected (multicast)", "ok"),
         14 => ("No receive (format mismatch?)", "error"),
+        // AVB streams (FlowPatch's own codes; the AVB driver adds the reason to the label)
+        101 => ("Connected (AVB stream)", "ok"),
+        102 => ("Talker not found on the network", "warn"),
+        103 => ("No stream reservation", "error"),
+        104 => ("Connecting: waiting for the talker's stream", "warn"),
+        105 => ("Stream formats differ", "error"),
+        106 => ("This stream channel carries no channel on the talker", "warn"),
         _ => return StatusInfo { label: format!("Status {code}"), state: "warn" },
     };
     StatusInfo { label: label.into(), state }

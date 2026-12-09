@@ -426,7 +426,8 @@ export function render() {
     const { h } = objSize(o);
     const status = !d.present ? 'missing' : !d.online ? 'offline' : d.error ? 'error' : 'online';
     const collapsed = o.show === 'used';
-    const ck = d.online && opts.clockBadges ? clockOf(d) : null;
+    const avb = d.protocol === 'avb';
+    const ck = !avb && d.online && opts.clockBadges ? clockOf(d) : null;
     const locked = isLocked(o.device);
     const dc = deviceColor(o.device);
     s += `<g class="obj device st-${status}${sel}${locked ? ' locked' : ''}${identifying.get(o.device) > Date.now() ? ' identify' : ''}${o.wires === 'labels' ? ' labels' : ''}" style="--dc:${dc}" data-kind="obj" data-id="${o.id}">
@@ -436,8 +437,9 @@ export function render() {
       <path class="head" d="M${o.x} ${o.y + HEAD}V${o.y + 5}a5 5 0 0 1 5 -5H${o.x + W - 5}a5 5 0 0 1 5 5V${o.y + HEAD}Z"/>
       <circle class="led" cx="${o.x + 14}" cy="${o.y + 13}" r="4"/>
       <text class="title" x="${o.x + 24}" y="${o.y + 17}">${esc(trunc(o.label || d.name, 24))}</text>
-      <text class="sub" x="${o.x + 24}" y="${o.y + 30}">${esc(trunc(o.part ? `${o.part === 'tx' ? 'Outputs' : 'Inputs'} · ${o.label ? d.name : d.model || ''}` : `${d.model || ''}${o.label ? ' · ' + d.name : ''}`, ck ? 21 : 30))}</text>
+      <text class="sub" x="${o.x + 24}" y="${o.y + 30}">${esc(trunc(o.part ? `${o.part === 'tx' ? 'Outputs' : 'Inputs'} · ${o.label ? d.name : d.model || ''}` : `${d.model || ''}${o.label ? ' · ' + d.name : ''}`, ck || avb ? 21 : 30))}</text>
       ${ck ? `<g class="clk ${ck.role === 'leader' ? 'lead' : 'follow'}"><title>${esc(ck.role === 'leader' ? `Clock leader${ck.preferred ? ' (preferred)' : ''}` : 'Clock follower')}</title><rect x="${o.x + W - 66}" y="${o.y + 22}" width="60" height="11" rx="5.5"/><text x="${o.x + W - 36}" y="${o.y + 30.5}" text-anchor="middle">${ck.role === 'leader' ? `${ck.preferred ? '★ ' : ''}LEADER` : 'FOLLOWER'}</text></g>` : ''}
+      ${avb ? `<g class="proto-avb"><title>${d.avb?.milan ? 'Milan AVB device' : 'AVB device'}: FlowPatch shows its connections but doesn't change them yet</title><rect x="${o.x + W - 66}" y="${o.y + 22}" width="60" height="11" rx="5.5"/><text x="${o.x + W - 36}" y="${o.y + 30.5}" text-anchor="middle">${d.avb?.milan ? 'AVB · MILAN' : 'AVB'}</text></g>` : ''}
       <text class="cnt" x="${o.x + W - (locked ? 46 : 26)}" y="${o.y + 17}" text-anchor="end">${o.part ? `${collapsed ? `${o.part === 'rx' ? vis.rx.length : vis.tx.length}/` : ''}${o.part === 'rx' ? `${d.rx.length} in` : `${d.tx.length} out`}` : collapsed ? `${vis.rx.length}/${d.rx.length}×${vis.tx.length}/${d.tx.length}` : `${d.rx.length}×${d.tx.length}`}</text>
       ${o.fw ? '' : `<g class="toggle" data-kind="toggle" data-id="${o.id}"><title>${collapsed ? 'Show all channels' : 'Show only connected channels'}</title><rect x="${o.x + W - 22}" y="${o.y + 5}" width="16" height="16" rx="3"/><text x="${o.x + W - 14}" y="${o.y + 17}" text-anchor="middle">${collapsed ? '▸' : '▾'}</text></g>`}
       ${o.part ? '' : `<line class="divider" x1="${o.x + W / 2}" y1="${o.y + HEAD + 3}" x2="${o.x + W / 2}" y2="${o.y + h - 3}"/>`}`;

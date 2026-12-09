@@ -1,14 +1,15 @@
-# FlowPatch 0.15.1: real Dante network test
+# FlowPatch 0.16.0: real Dante (and AVB) network test
 
 The Dante control code has so far only been tested against simulated devices and synthetic packets.
 This test checks it against real hardware, step by step, from safest to riskiest.
+If you have AVB or Milan devices, [Stage 1b](#stage-1b-avb-and-milan-devices-read-only-safe) checks those too.
 
 **Use a bench network or spare devices, not a live show.**
 Write down how the devices are patched first (a screenshot of Dante Controller is enough), so you can put them back.
 
 ## Before you start
 
-1. Install `FlowPatch_0.15.1_x64-setup.exe`. If you installed 0.14.0, which was named SignalFlow, uninstall SignalFlow afterwards (Windows Settings → Apps) and leave **Delete the application data** unticked.
+1. Install `FlowPatch_0.16.0_x64-setup.exe`. If you installed 0.14.0, which was named SignalFlow, uninstall SignalFlow afterwards (Windows Settings → Apps) and leave **Delete the application data** unticked.
 2. Connect the PC to the Dante network (primary network port). Dante Controller can stay open alongside it.
 3. Start FlowPatch. If Windows Firewall asks, choose **Allow** for private networks. Without that, discovery and control replies are blocked.
 4. A fresh install starts in **read-only mode** (orange READ-ONLY badge in the toolbar). FlowPatch will only watch the network until you turn that off.
@@ -34,6 +35,27 @@ Write down how the devices are patched first (a screenshot of Dante Controller i
 | 1.12 | Right-click a device block → **Identify** (experimental; allowed in read-only mode) | The device's LEDs flash for a few seconds, and its block flashes on the canvas. Dante Controller's Identify does the same. |
 
 If anything is wrong at this stage, stop and do **⚙ Options → Network settings… → Export diagnostics…** (see below).
+
+## Stage 1b: AVB and Milan devices (read-only, safe)
+
+Only if you have AVB devices. FlowPatch never changes AVB connections in this version; it only reads.
+Compare with your AVB controller (Hive, or the maker's own software).
+
+1. On Windows, install [Npcap](https://npcap.com) first, with its default options. On macOS and Linux see [PLATFORMS.md](PLATFORMS.md#avb-and-milan).
+2. Under **⚙ Options → Network settings…**, tick **Discover AVB and Milan devices** and pick the adapter that is plugged into the AVB switch. Save; the app restarts.
+
+| # | Check | Expected |
+|---|---|---|
+| 1b.1 | **⚙ Options → Network settings…** | Under the AVB checkbox: "Listening on <adapter> (<IP>, <MAC>)". If it says "Not running", note the message. |
+| 1b.2 | Device list | Every AVB device your AVB controller shows, with an **AVB** or **Milan** badge, within about 15 seconds. Other controllers (such as Hive itself) are not listed. |
+| 1b.3 | Click an AVB device. Look at Properties | Name, maker, model, firmware, entity ID and MAC address match your AVB controller. **Milan: Yes** for Milan devices. |
+| 1b.4 | Channel names and counts | Match the device's input and output channels (audio clusters) in your AVB controller |
+| 1b.5 | **Place all on canvas**, then look at the wires into an AVB device | One wire per mapped channel, from the talker's channel, matching the connections and channel mappings in your AVB controller |
+| 1b.6 | Properties → **AVB streams** | Each input stream names the talker and talker stream it is connected to; each output stream counts its listeners |
+| 1b.7 | Connect or disconnect a stream in your AVB controller | FlowPatch follows within a few seconds |
+| 1b.8 | Unplug a talker | Its listeners' wires turn amber: "Talker not found on the network" |
+| 1b.9 | Properties → **Clock** | The gPTP grandmaster matches what your AVB controller or switch shows |
+| 1b.10 | Try to draw a wire to an AVB input | Refused with "AVB connections are read-only…" and nothing changes on the network |
 
 ## Stage 2: routing (turn read-only off)
 

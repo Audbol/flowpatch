@@ -474,6 +474,8 @@ impl Driver for DanteDriver {
             signal: None,
             name: d.name.clone(),
             driver: "dante",
+            protocol: "dante",
+            avb: None,
             ip: d.ip.to_string(),
             port: d.port,
             model: d.txt.get("model").cloned().unwrap_or_default(),

@@ -1,6 +1,6 @@
 [package]
 name = "flowpatch"
-version = "0.15.1"
+version = "0.16.0"
 description = "Object-and-wire Dante routing controller"
 edition = "2021"
 
@@ -24,6 +24,8 @@ if-addrs = "0.13"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = "0.15"
 network-interface = "2"
+# AVB: Npcap (Windows) or libpcap (macOS, Linux), loaded at run time so FlowPatch starts without them.
+libloading = "0.8"
 
 [profile.release]
 strip = true

@@ -16,6 +16,23 @@ re-running the failed job on the Actions tab later adds it to the same release.
 
 Every platform starts in **read-only mode** on a fresh install. Turn it off under **⚙ Options → Network settings…** when you are ready to make changes.
 
+## AVB and Milan
+
+AVB discovery is off by default. Turn it on under **⚙ Options → Network settings… → Discover AVB and Milan devices**, or start the app with `--avb`.
+AVB control (IEEE 1722.1) runs directly on Ethernet, not over IP, so FlowPatch needs raw access to the network adapter.
+It loads the capture library when AVB is turned on, so FlowPatch still starts without it; Network settings then says what is missing.
+
+| Platform | What AVB needs |
+|---|---|
+| Windows | [Npcap](https://npcap.com), installed separately (FlowPatch does not bundle it). Install it with its default options. If FlowPatch reports "access is denied", reinstall Npcap without **Restrict Npcap driver's access to Administrators only**. |
+| macOS | libpcap is built in, but reading the network needs access to `/dev/bpf*`. The easiest way is Wireshark's **ChmodBPF**, part of the Wireshark installer: it gives the `access_bpf` group that access and adds the user who installs it to the group. Log out and in again afterwards. |
+| Linux | `libpcap` (`sudo apt install libpcap0.8` on Debian and Ubuntu; usually already installed) and the raw-network capability shown below. |
+| Raspberry Pi | As Linux. Use the wired Ethernet port. |
+| Android, browser | Not available: neither can send raw Ethernet frames. |
+
+FlowPatch uses the network adapter chosen in Network settings. With **All interfaces** it picks a wired adapter with an IPv4 address and skips VPN, virtual-machine and Wi-Fi adapters.
+Network settings shows which adapter it is listening on. AVB needs an AVB-capable switch between the devices; FlowPatch only needs to be plugged into it.
+
 ## macOS
 
 The app is not yet signed with an Apple Developer certificate, so macOS blocks it on first launch.
@@ -38,6 +55,12 @@ sudo apt install ./FlowPatch_<ver>_arm64.deb     # Raspberry Pi / ARM64
 
 ```sh
 sudo setcap cap_net_bind_service=+ep "$(command -v flowpatch)"
+```
+
+To use AVB as well, which needs raw network access, give it these capabilities instead:
+
+```sh
+sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service=+ep "$(command -v flowpatch)"
 ```
 
 If a firewall is enabled (`ufw`), allow the Dante control traffic from your Dante subnet, for example:

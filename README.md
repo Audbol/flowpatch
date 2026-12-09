@@ -49,9 +49,10 @@ FlowPatch is an object-and-wire controller for [Dante](https://www.audinate.com/
 - **Live or offline.** In **Live** mode every wire goes to the network at once. In **Offline design** you edit freely, and **Send to network** shows every change for review before anything is applied.
 - **Stays readable at scale.** Wires in sequence bundle into trunks, blocks can hide unconnected channels, signal flags replace long wires, and the expanded view puts two devices side by side with every channel.
 - **Shows what's happening.** Level meters on every channel, clock leader and follower roles, a colour for each subscription's status, and a routing check that flags likely mistakes.
+- **Sees AVB too (new, read-only).** Milan and other AVB devices show up next to your Dante devices in the desktop app, with their channels, stream connections and stream problems. FlowPatch doesn't change AVB connections yet.
 - **Protects what matters.** Device and wire locks, confirmation mode, read-only mode and routing snapshots you can recall.
 - **Runs where you need it.** Windows, macOS, Linux, Raspberry Pi (as a desktop app, or headless in a rack and used from any browser) and Android tablets.
-- **Try it without hardware.** A built-in simulator has six virtual devices with test signals, and the [browser demo](https://audbol.github.io/flowpatch/) needs no install at all.
+- **Try it without hardware.** A built-in simulator has six virtual Dante devices with test signals and three Milan AVB devices, and the [browser demo](https://audbol.github.io/flowpatch/) needs no install at all.
 
 ## Download
 
@@ -180,6 +181,20 @@ Click a group to open it.
 </details>
 
 <details>
+<summary><b>AVB and Milan</b> (new, read-only): devices, streams, connections, stream problems</summary>
+
+| Feature | How it works |
+|---|---|
+| **Discovery** | Turn on **Discover AVB and Milan devices** under **⚙ Options → Network settings…** in the desktop app (Windows, macOS, Linux), or start it with `--avb`. FlowPatch finds AVB devices with IEEE 1722.1 (AVDECC) and reads each one's name, maker, model, firmware, input and output channels, streams and channel mappings. Their blocks carry an **AVB** or **AVB · MILAN** badge. |
+| **Connections** | Each device reports which talker stream feeds each of its input streams, and its channel mappings say which talker channel arrives on which input, so AVB connections are drawn as wires, like Dante subscriptions. Changes made by another controller show up within seconds. |
+| **Stream problems** | A wire turns amber or red, and the routing check lists it, when the talker has gone, the stream has no bandwidth reservation (with the reason Milan devices give, such as a switch port on the way that isn't AVB-capable), the stream formats differ, or a stream channel carries nothing on the talker. The routing check also warns when AVB devices follow different gPTP grandmasters. |
+| **Properties** | Entity ID, MAC address, firmware, serial number, Milan support, the gPTP grandmaster, and every input and output stream with its format, channels, talker or number of listeners, and state. |
+| **Read-only for now** | FlowPatch doesn't connect or disconnect AVB streams, change mappings, or rename or configure AVB devices yet: wiring to or from an AVB device is refused with a message. Use your AVB controller (such as Hive) for those. Dante and AVB can't carry audio to each other without a bridge device. |
+| **Requirements** | AVB runs directly on Ethernet rather than IP, so FlowPatch needs raw network access: **Npcap** on Windows (from [npcap.com](https://npcap.com), installed separately), libpcap on macOS and Linux. See [Platforms: AVB](docs/PLATFORMS.md#avb-and-milan). Not available on Android or in the browser version. |
+
+</details>
+
+<details>
 <summary><b>Files, export and preferences</b></summary>
 
 | Feature | How it works |
@@ -202,6 +217,7 @@ Read this before using FlowPatch on a show network.
 - **The protocol is reverse-engineered.** Dante's control protocol is proprietary. FlowPatch implements the packet layouts the open-source community has documented for discovery (`_netaudio-arc._udp` mDNS), reading channel counts and names, reading subscriptions, and adding or removing subscriptions. It is **not** an Audinate specification, and so far it has been tested against synthetic packets and the built-in simulator rather than a wide range of hardware.
 - **Some commands are experimental.** Device and channel renaming, sample rate, encoding, latency, Identify, Reboot and Preferred Leader use layouts inferred from community work and have not been verified on hardware here. Try them on a spare device first. If a device rejects a request, its reply code appears in the event log and in diagnostics.
 - **Not implemented:** pull-up/down, factory reset, network (IP) settings, redundant (secondary) networks, AES67 configuration and Dante Domain Manager. Canvas labels change the design, never the device.
+- **AVB support is new and only reads.** It follows IEEE 1722.1 and Milan and is tested against simulated AVB devices, but not yet against real AVB hardware. It sends discovery, descriptor reads and stream-state queries only, never connection changes.
 - **Start safe.** Use read-only mode or a bench network first. If parsing fails on a particular device, it still shows up, with generic channel names.
 - **The headless server has no login.** Anyone who can reach its port can change routing, so only expose it on a trusted control network, or run it with `--read-only`.
 
@@ -217,7 +233,7 @@ cargo test
 npx @tauri-apps/cli@2 build    # installers land in target/release/bundle/
 ```
 
-- **Command-line options:** `FlowPatch --sim` (add the simulator), `--no-dante` (no real network), `--read-only`, `--iface=<ip or adapter name>`.
+- **Command-line options:** `FlowPatch --sim` (add the simulator), `--no-dante` (no real network), `--avb` (discover AVB devices), `--read-only`, `--iface=<ip or adapter name>`.
 - **Settings** are stored in the app's data folder, e.g. `%APPDATA%\app.patchbay.controller\settings.json` on Windows.
 - If the Windows linker fails with `LNK1104` because the checkout path is very long, point the build at a short folder in `src-tauri/.cargo/config.toml` (git-ignored, since it is machine-specific):
 
@@ -251,10 +267,10 @@ node tools/build-standalone.js    # builds dist/flowpatch-demo.html, the single-
 
 ## How it is built
 
-The desktop app's backend is written in Rust (`src-tauri/`): mDNS discovery, the Dante ARC control protocol, the PTP clock listener, level-meter heartbeats, the device simulator and the routing engine. The UI in `public/` is plain JavaScript and SVG with no framework, and it runs unchanged in the system web view (WebView2 on Windows, WebKit on macOS and Linux, the system WebView on Android), in any browser served by the Node server, and in the single-file demo. Mouse, touch and pen all work; on narrow screens the side panels become drawers.
+The desktop app's backend is written in Rust (`src-tauri/`): mDNS discovery, the Dante ARC control protocol, the PTP clock listener, level-meter heartbeats, the AVB (IEEE 1722.1) controller, the device simulator and the routing engine. The UI in `public/` is plain JavaScript and SVG with no framework, and it runs unchanged in the system web view (WebView2 on Windows, WebKit on macOS and Linux, the system WebView on Android), in any browser served by the Node server, and in the single-file demo. Mouse, touch and pen all work; on narrow screens the side panels become drawers.
 
 ```
-src-tauri/src/          Rust desktop backend: protocol, mDNS, Dante driver, clock, meters, settings, simulator
+src-tauri/src/          Rust desktop backend: protocol, mDNS, Dante driver, clock, meters, settings, AVB (avdecc.rs, avb.rs), simulator
 public/                 UI: canvas.js, matrix.js, state.js, app.js, tauri-bridge.js
 server.js               Node HTTP + SSE server (browser version and headless Raspberry Pi)
 lib/                    Node backend: mdns.js, dante-protocol.js, dante-driver.js, dante-settings.js, sim-driver.js, …

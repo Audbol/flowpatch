@@ -1009,9 +1009,10 @@ dependencies = [
 
 [[package]]
 name = "flowpatch"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "if-addrs",
+ "libloading 0.8.9",
  "network-interface",
  "rfd",
  "serde",
