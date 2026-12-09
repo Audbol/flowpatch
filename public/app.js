@@ -33,7 +33,7 @@ setView('canvas');
 on('render', () => { renderDevList(); renderProps(); renderChrome(); });
 on('selection', () => { propsDevice = null; renderProps(true); renderFocusBar(); });
 on('focus', renderFocusBar);
-on('view', renderChrome);
+on('view', () => { $('#zoom-label').textContent = `${Math.round(S.design.view.k * 100)}%`; }); // panning and zooming: only the zoom changes
 on('toast', ({ msg, level }) => {
   const t = document.createElement('div'); t.className = `toast ${level}`; t.textContent = msg;
   $('#toasts').append(t); setTimeout(() => t.remove(), 4000);

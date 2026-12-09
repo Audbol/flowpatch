@@ -32,7 +32,7 @@ export function initCanvas(el) {
   svg.addEventListener('wheel', onWheel, { passive: false });
   svg.addEventListener('dblclick', onDbl);
   svg.addEventListener('contextmenu', onContext);
-  svg.addEventListener('pointerleave', () => hideInfo());
+  svg.addEventListener('pointerleave', () => { if (!drag) moveEv = null; hideInfo(); }); // a hover move still waiting for its frame would show the card again
   on('view', () => hideInfo()); on('set-view', () => hideInfo());
   svg.addEventListener('dragover', (e) => e.preventDefault());
   svg.addEventListener('drop', onDrop);
@@ -268,6 +268,10 @@ export function connectToFlag(inputs, tk) {
 }
 
 // ---------- render ----------
+let moving = false; // set by moveRender while blocks are dragged
+const drawnAt = new Map(); // object id -> where its block was last drawn
+/** Redraws the canvas while blocks are dragged: everything but the blocks, which slide (see render). */
+function moveRender() { moving = true; try { render(); } finally { moving = false; } }
 export function render() {
   if (!svg) return;
   if (focus && !focusObjs()) { const v = focus.saved; focus = null; S.design.view = v; emit('focus'); } // a block went away (undo)
@@ -493,8 +497,20 @@ export function render() {
     }
     s += `</g>`;
   }
-  layers.objects.innerHTML = s;
-  applyMeters();
+  if (moving) {
+    // Dragging blocks: the blocks already drawn slide to their new places instead of all being drawn
+    // again (most of the canvas's elements are in the blocks); only the wires above are redrawn.
+    for (const el of layers.objects.children) {
+      const o = objById(el.dataset.id), at = drawnAt.get(el.dataset.id);
+      const t = o && at && (o.x !== at.x || o.y !== at.y) ? `translate(${o.x - at.x} ${o.y - at.y})` : null;
+      if (el.getAttribute('transform') !== t) { if (t) el.setAttribute('transform', t); else el.removeAttribute('transform'); }
+    }
+  } else {
+    layers.objects.innerHTML = s;
+    drawnAt.clear();
+    for (const o of objs()) drawnAt.set(o.id, { x: o.x, y: o.y });
+    applyMeters();
+  }
   renderOverlay();
   usageCache = null;
   emit('canvas-rendered');
@@ -532,6 +548,7 @@ function hit(e) {
 const touches = new Map(); // pointerId -> {x, y}
 let pinch = null;
 function onPointerDown(e) {
+  flushMove();
   if (e.pointerType === 'touch') {
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size === 2) { // second finger: abandon whatever the first one started, begin pinch
@@ -545,9 +562,27 @@ function onPointerDown(e) {
   }
   onDown(e);
 }
+// Pointer moves are handled once per frame, using the latest one. A slow machine (a Raspberry Pi) can get
+// moves faster than it redraws the canvas, and handling every one makes a drag lag further and further behind.
+let moveEv = null, moveRaf = 0;
 function onPointerMove(e) {
+  if (e.pointerType === 'touch' && touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  moveEv = e;
+  if (!moveRaf) moveRaf = requestAnimationFrame(flushMove);
+}
+/** Handles the move waiting for the next frame now (before a press or release, so they see where the pointer is). */
+function flushMove() {
+  if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }
+  let e = moveEv; moveEv = null;
+  if (!e) return;
+  // the canvas may have been redrawn since: find what is under the pointer now
+  if (e.target instanceof Node && !e.target.isConnected) {
+    e = { pointerType: e.pointerType, pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, target: document.elementFromPoint(e.clientX, e.clientY) || document.body };
+  }
+  handleMove(e);
+}
+function handleMove(e) {
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
-    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pinch && touches.size >= 2) {
       const [a, b] = [...touches.values()];
       const r = svg.getBoundingClientRect(); const v = S.design.view;
@@ -563,6 +598,7 @@ function onPointerMove(e) {
   onMove(e);
 }
 function onPointerUp(e) {
+  flushMove();
   if (e.pointerType === 'touch') {
     touches.delete(e.pointerId);
     if (pinch) { if (touches.size < 2) { pinch = null; changed(); } return; }
@@ -685,7 +721,7 @@ function onMove(e) {
     if (!drag.moved && Math.hypot(dx, dy) < 3) return;
     if (!drag.moved) { checkpoint(); drag.moved = true; }
     for (const it of drag.items) { it.o.x = snap(it.x + dx); it.o.y = snap(it.y + dy); }
-    render(); return;
+    moveRender(); return;
   }
   if (drag.type === 'resize') {
     drag.o.w = Math.max(120, snap(drag.w + p.x - drag.start.x)); drag.o.h = Math.max(60, snap(drag.h + p.y - drag.start.y));
@@ -791,13 +827,18 @@ function onWheel(e) {
     const f = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
     const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX, dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
     v.x -= dx * f; v.y -= dy * f;
-    render(); emit('view'); changed(); return;
+  } else {
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const k = Math.min(3, Math.max(0.15, v.k * Math.exp(-e.deltaY * 0.0015)));
+    v.x = mx - (mx - v.x) * (k / v.k); v.y = my - (my - v.y) * (k / v.k); v.k = k;
   }
-  const mx = e.clientX - r.left, my = e.clientY - r.top;
-  const k = Math.min(3, Math.max(0.15, v.k * Math.exp(-e.deltaY * 0.0015)));
-  v.x = mx - (mx - v.x) * (k / v.k); v.y = my - (my - v.y) * (k / v.k); v.k = k;
-  render(); emit('view'); changed();
+  // Only the view moves while the wheel turns (the canvas is not redrawn for each step); the design
+  // is saved and the panels updated once it stops.
+  world.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.k})`);
+  emit('view');
+  clearTimeout(wheelTimer); wheelTimer = setTimeout(changed, 250);
 }
+let wheelTimer = 0;
 
 function onDbl(e) {
   const h = hit(e);
@@ -1132,7 +1173,7 @@ function bgColor() {
 }
 
 // ---------- hover card: what is going where ----------
-let infoEl = null, infoKey = '';
+let infoEl = null, infoKey = '', infoSize = { w: 0, h: 0 };
 function hideInfo() { if (infoEl && !infoEl.hidden) { infoEl.hidden = true; infoKey = ''; } trace(null); if (layers) hotFlags(null); }
 /** The flag (source tx key) a hovered flag or node belongs to. */
 function flagOfHover(t) {
@@ -1179,16 +1220,19 @@ function hoverInfo(e) {
   if (!infoEl.isConnected) document.body.append(infoEl);
   const key = t.dataset.kind === 'pin' ? `p|${t.dataset.id}|${t.dataset.side}|${t.dataset.num}` : t.dataset.kind === 'wire' ? `w|${t.dataset.key}` : t.dataset.kind === 'bundle' ? `b|${t.dataset.bundle}`
     : t.dataset.kind === 'flag' ? `f|${t.dataset.side}|${t.dataset.key || t.dataset.tx}` : `t|${t.dataset.dev}`;
-  if (key !== infoKey) {
-    infoKey = key;
-    const html = infoHtml(t);
-    if (!html) { hideInfo(); return; }
-    infoEl.innerHTML = html;
+  if (key !== infoKey || infoEl.hidden) {
+    if (key !== infoKey) {
+      infoKey = key;
+      const html = infoHtml(t);
+      if (!html) { hideInfo(); return; }
+      infoEl.innerHTML = html;
+    }
+    infoEl.hidden = false;
+    // measured only when the card changes: measuring makes the browser lay out the whole canvas first
+    const r = infoEl.getBoundingClientRect(); infoSize = { w: r.width, h: r.height };
   }
-  infoEl.hidden = false;
-  const r = infoEl.getBoundingClientRect();
-  infoEl.style.left = `${Math.min(e.clientX + 16, innerWidth - r.width - 8)}px`;
-  infoEl.style.top = `${Math.min(e.clientY + 14, innerHeight - r.height - 8)}px`;
+  infoEl.style.left = `${Math.min(e.clientX + 16, innerWidth - infoSize.w - 8)}px`;
+  infoEl.style.top = `${Math.min(e.clientY + 14, innerHeight - infoSize.h - 8)}px`;
 }
 const chName = (dev, side, num) => { const n = (deviceInfo(dev)[side] || []).find((c) => c.num === num)?.name || ''; const l = chLabel(dev, side, num); return l ? `${l} (${n})` : n; };
 const stPill = (r) => `<span class="pill st-${r.state}">${esc(r.label || r.state)}</span>`;
@@ -1275,6 +1319,8 @@ export function setMeters(m) {
 function meterFrame(now) {
   raf = 0;
   if (!S.meters) return;
+  // at most 30 frames a second: each one repaints the canvas, which a Raspberry Pi feels at 60
+  if (lastT && now - lastT < 30) { raf = requestAnimationFrame(meterFrame); return; }
   const dt = lastT ? Math.min(0.25, (now - lastT) / 1000) : 0;
   lastT = now;
   let busy = false;
