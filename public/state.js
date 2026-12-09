@@ -43,15 +43,6 @@ export function setLocked(names, on) {
 }
 /** Objects on the current page that may not move or be removed. */
 export const objLocked = (o) => o?.type === 'device' && isLocked(o.device);
-/** AVB devices (real or simulated, live or cached): FlowPatch shows their connections but does not change them yet. */
-export const isAvb = (name) => (netDevice(name) || S.design.cache?.[name])?.protocol === 'avb';
-export const AVB_READ_ONLY_MSG = 'AVB connections are read-only in this version of FlowPatch. Change them in your AVB controller (such as Hive) for now.';
-/** Drops changes that would touch an AVB device (as receiver or source), with a toast. */
-export function withoutAvb(changes) {
-  const keep = changes.filter((c) => !isAvb(c.rxDevice) && !(c.txDevice && isAvb(c.txDevice)));
-  if (keep.length < changes.length) toast(AVB_READ_ONLY_MSG, 'error');
-  return keep;
-}
 /** Drops changes to locked receivers and changes that would break a locked wire, with a toast naming them. */
 export function withoutLocked(changes) {
   const blocked = new Set(changes.filter((c) => isLocked(c.rxDevice)).map((c) => c.rxDevice));
@@ -236,7 +227,7 @@ export function clockSummary() {
   const byDomain = new Map();
   for (const l of v1) { const k = l.info.domain || ''; byDomain.set(k, [...(byDomain.get(k) || []), l]); }
   const split = [...byDomain.values()].find((ls) => ls.length > 1) || null;
-  const onlineDante = S.net.devices.filter((d) => d.online && d.protocol !== 'avb').length;
+  const onlineDante = S.net.devices.filter((d) => d.online).length;
   return { listening: !!S.net.clockListening, leaders, v1, split, primary: v1[0] || leaders[0] || null, onlineDante };
 }
 const leaderName = (l) => l.device || l.ip;
@@ -272,10 +263,9 @@ export function computeDiff(lockedOut = []) {
   const changes = [];
   for (const name of placedDeviceNames()) {
     const d = netDevice(name);
-    if (!d || !d.online || d.protocol === 'avb') continue; // AVB connections are read-only
+    if (!d || !d.online) continue;
     for (const c of d.rx) {
       const want = S.design.routes[rkey(name, c.num)] || null;
-      if (want && isAvb(want.txDevice)) continue;
       const have = c.txDevice ? { txDevice: c.txDevice, txChannel: c.txChannel } : null;
       const differs = (want?.txDevice || null) !== (have?.txDevice || null) || (want?.txChannel || null) !== (have?.txChannel || null);
       if (!differs || isLocked(name)) continue;
@@ -399,7 +389,7 @@ const needsConfirm = () => S.confirm && S.mode === 'live' && !!confirmHook;
  *  opts.also(changes): a design change made with the routes (same undo step), given the changes that went ahead. */
 export async function applyRoutes(changes, { record = true, confirmed = false, also = null } = {}) {
   if (!changes.length) return;
-  changes = withoutLocked(withoutAvb(changes));
+  changes = withoutLocked(changes);
   if (!changes.length) { emit('render'); return false; }
   if (S.mode === 'live' && S.net.readOnly) { toast(READ_ONLY_MSG, 'error'); return false; }
   if (!confirmed && needsConfirm()) {
@@ -678,7 +668,7 @@ function cleanDesign(o) {
   o.ackIssues = cleanMap(o.ackIssues, (v) => v === true);
   o.chLabels = cleanMap(o.chLabels, isObj, (m) => ({ rx: cleanMap(m.rx, (v) => typeof v === 'string'), tx: cleanMap(m.tx, (v) => typeof v === 'string') }));
   const chans = (a) => (Array.isArray(a) ? a : []).filter((c) => isObj(c) && Number.isInteger(c.num)).map((c) => ({ num: c.num, name: strOr(c.name, String(c.num)) }));
-  o.cache = cleanMap(o.cache, isObj, (c) => ({ model: strOr(c.model), ip: strOr(c.ip), ...(c.protocol === 'avb' ? { protocol: 'avb' } : {}), tx: chans(c.tx), rx: chans(c.rx) }));
+  o.cache = cleanMap(o.cache, isObj, (c) => ({ model: strOr(c.model), ip: strOr(c.ip), tx: chans(c.tx), rx: chans(c.rx) }));
   o.snapshots = (Array.isArray(o.snapshots) ? o.snapshots : []).filter(isObj).map((sn, i) => ({
     id: typeof sn.id === 'string' && /^[\w-]{1,40}$/.test(sn.id) ? sn.id : uid(), name: strOr(sn.name, `Snapshot ${i + 1}`), created: numOr(sn.created, 0),
     devices: (Array.isArray(sn.devices) ? sn.devices : []).filter((n) => typeof n === 'string'),

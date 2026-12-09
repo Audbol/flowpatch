@@ -59,7 +59,7 @@ function connect() {
     S.net = JSON.parse(e.data);
     for (const d of S.net.devices) {
       if (!d.tx.length && !d.rx.length && S.design.cache[d.name]) continue;
-      S.design.cache[d.name] = { model: d.model, ip: d.ip, ...(d.protocol === 'avb' ? { protocol: 'avb' } : {}), tx: d.tx.map(({ num, name }) => ({ num, name })), rx: d.rx.map(({ num, name }) => ({ num, name })) };
+      S.design.cache[d.name] = { model: d.model, ip: d.ip, tx: d.tx.map(({ num, name }) => ({ num, name })), rx: d.rx.map(({ num, name }) => ({ num, name })) };
     }
     if (S.mode === 'live') syncDesignFromNetwork();
     if (!S.connected) { S.connected = true; }
@@ -205,7 +205,6 @@ function renderChrome() {
 
 // ---------- clock badges ----------
 function clockBadge(d) {
-  if (d.protocol === 'avb') return `<span class="clk avb" title="${d.avb?.milan ? 'Milan AVB device' : 'AVB device'}: FlowPatch shows its connections but doesn't change them yet">${d.avb?.milan ? 'Milan' : 'AVB'}</span>`;
   const c = clockOf(d);
   if (!c) return '';
   if (c.role === 'leader') return `<span class="clk lead" title="${esc(clockTitle(c))}">${c.preferred ? '★ ' : ''}Leader</span>`;
@@ -286,7 +285,7 @@ function chooseLeader(name) {
 // On real Dante devices these follow the open-source netaudio project and are experimental until verified;
 // FlowPatch reads sample rate, encoding and latency back from the device's announcement after a change.
 const SAMPLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000], ENCODINGS = [16, 24, 32], LATENCIES = [0.15, 0.25, 0.5, 1, 2, 5];
-const settable = (d) => !!d && d.present !== false && d.online && d.protocol !== 'avb' && (d.driver === 'dante' || d.driver === 'sim');
+const settable = (d) => !!d && d.present !== false && d.online && (d.driver === 'dante' || d.driver === 'sim');
 const EXPERIMENTAL = '<p class="warn">Experimental on real hardware: this command follows the open-source netaudio project and has not been verified on your devices yet.</p>';
 const settingText = (setting, v) => (setting === 'sampleRate' ? `${v / 1000} kHz` : setting === 'encoding' ? `${v}-bit PCM` : `${v} ms`);
 function settingsHtml(name, d) {
@@ -403,34 +402,9 @@ function designProps() {
     ${S.net.devices.some((d) => d.driver === 'sim') ? '<p class="muted">Simulated devices: select one to choose the test signal on its outputs (music, speech, tone, noise or silence) and its level. Turn on ▮ Meters to watch it.</p>' : ''}`;
 }
 
-// ---------- AVB devices: streams and gPTP, read-only ----------
-const chRange = (s, side) => (s.firstCh == null ? '' : s.firstCh === s.lastCh ? `${side} ${s.firstCh}` : `${side} ${s.firstCh}–${s.lastCh}`);
-function avbHtml(d) {
-  const a = d.avb;
-  if (!a) return '';
-  const item = (s, side, from) => `<li><div class="sn"><b>${esc(s.name || `Stream ${s.index + 1}`)}</b><span class="pill st-${s.state}" title="${esc(s.status)}">${esc(s.status)}</span></div>
-      <small>${esc(s.format)}${esc(chRange(s, ` · ${side}`))}</small>${from}</li>`;
-  const ins = a.inputs.map((s) => item(s, 'inputs', `<small>From ${s.talker ? `<b>${esc(s.talker)}</b>${s.talkerStream ? ` · ${esc(s.talkerStream)}` : ''}` : 'no talker'}</small>`)).join('');
-  const outs = a.outputs.map((s) => item(s, 'outputs', '')).join('');
-  return `<h4>AVB streams</h4>
-    <p class="muted avb-note">Read-only: FlowPatch shows AVB connections and their problems, but doesn't change them yet. Use your AVB controller (such as Hive) for that.</p>
-    ${ins ? `<div class="avb-sh">Input streams</div><ul class="avb-streams">${ins}</ul>` : ''}
-    ${outs ? `<div class="avb-sh">Output streams</div><ul class="avb-streams">${outs}</ul>` : ''}`;
-}
-function avbClockHtml(d) {
-  const a = d.avb;
-  if (!a || !d.online) return '';
-  return `<h4>Clock</h4><dl class="kv">
-      <dt>Protocol</dt><dd>gPTP (IEEE 802.1AS)</dd>
-      <dt>Grandmaster</dt><dd>${esc(a.gptpGrandmaster || '—')}</dd>
-      <dt>Domain</dt><dd>${a.gptpDomain}</dd></dl>
-    <p class="muted avb-note">AVB devices follow the gPTP grandmaster, usually an AVB switch. FlowPatch can't change it.</p>`;
-}
-
 function deviceProps(name, o) {
   const d = deviceInfo(name);
-  const avb = d.protocol === 'avb';
-  const canWrite = d.present && d.online && !S.net.readOnly && !avb;
+  const canWrite = d.present && d.online && !S.net.readOnly;
   const pen = (side, c) => (canWrite && !isLocked(name) ? `<button class="pen" data-pcmd="ren-ch" data-dev="${esc(name)}" data-side="${side}" data-num="${c.num}" title="Rename channel on the network">✎</button>` : '');
   const routes = effectiveRoutes();
   // canvas label: how the channel appears in this design (the device keeps its own name)
@@ -458,7 +432,7 @@ function deviceProps(name, o) {
       <dt>Last reply</dt><dd>${ago(g.lastReplyMs)}${g.lastResult != null ? ` (result 0x${g.lastResult.toString(16).padStart(4, '0')})` : ''}</dd>
       ${g.lastError ? `<dt>Last problem</dt><dd class="bad">${esc(g.lastError)}</dd>` : ''}</dl>` : '';
   const ck = clockOf(d);
-  const clockHtml = avb ? avbClockHtml(d) : d.present && d.online ? `<h4>Clock</h4><dl class="kv">
+  const clockHtml = d.present && d.online ? `<h4>Clock</h4><dl class="kv">
       <dt>Role</dt><dd>${ck ? (ck.role === 'leader' ? `<b>Leader</b>${ck.preferred ? ' ★ preferred' : ''}` : 'Follower') : '<span class="muted">Not heard yet</span>'}</dd>
       <dt>Preferred Leader</dt><dd>${prefText(d, ck)}</dd>
       ${ck ? `<dt>Protocol</dt><dd>${ck.ptpVersion === 1 ? 'Dante (PTPv1)' : `AES67 (PTPv2, domain ${esc(ck.domain)})`}</dd>
@@ -478,27 +452,19 @@ function deviceProps(name, o) {
       <dt>Status</dt><dd>${!d.present ? 'Not on network' : d.online ? (d.error ? `Error: ${esc(d.error)}` : 'Online') : 'Offline'}</dd>
       <dt>Model</dt><dd>${esc(d.model || '—')}</dd>
       ${d.manufacturer ? `<dt>Maker</dt><dd>${esc(d.manufacturer)}</dd>` : ''}
-      ${avb ? `${d.avb ? `<dt>Entity ID</dt><dd>${esc(d.avb.entityId)}</dd>
-      <dt>MAC address</dt><dd>${esc(d.avb.mac)}</dd>
-      ${d.avb.firmware ? `<dt>Firmware</dt><dd>${esc(d.avb.firmware)}</dd>` : ''}
-      ${d.avb.serial ? `<dt>Serial</dt><dd>${esc(d.avb.serial)}</dd>` : ''}
-      ${d.avb.group ? `<dt>Group</dt><dd>${esc(d.avb.group)}</dd>` : ''}
-      <dt>Milan</dt><dd>${d.avb.milan ? 'Yes' : 'Not detected'}</dd>` : ''}
-      <dt>Sample rate</dt><dd>${d.sampleRate ? `${d.sampleRate / 1000} kHz` : '—'}</dd>`
-      : `<dt>IP address</dt><dd>${esc(d.ip || '—')}</dd>
+      <dt>IP address</dt><dd>${esc(d.ip || '—')}</dd>
       ${settable(d) && adv() ? '' : `<dt>Sample rate</dt><dd>${d.sampleRate ? `${d.sampleRate / 1000} kHz` : '—'}</dd>
       <dt>Encoding</dt><dd>${d.encoding ? `${d.encoding}-bit PCM` : '—'}</dd>
-      <dt>Latency</dt><dd>${d.latencyMs != null ? `${+d.latencyMs.toFixed(3)} ms` : '—'}</dd>`}`}
+      <dt>Latency</dt><dd>${d.latencyMs != null ? `${+d.latencyMs.toFixed(3)} ms` : '—'}</dd>`}
       <dt>Channels</dt><dd>${d.rx.length} rx × ${d.tx.length} tx</dd>
-      <dt>Source</dt><dd>${d.driver === 'sim' ? (avb ? 'Simulator (AVB)' : 'Simulator') : d.driver === 'dante' ? 'Dante network' : d.driver === 'avb' ? 'AVB network' : 'Design file (cached)'}</dd>
+      <dt>Source</dt><dd>${d.driver === 'sim' ? 'Simulator' : d.driver === 'dante' ? 'Dante network' : 'Design file (cached)'}</dd>
     </dl>
     ${settable(d) ? settingsHtml(name, d) : ''}
     ${clockHtml}
     ${o ? '' : `<button class="wide" data-pcmd="place" data-dev="${esc(name)}">Place on canvas</button>`}
     ${canWrite && !isLocked(name) ? `<button class="wide" data-pcmd="ren-dev" data-dev="${esc(name)}">Rename device on network…</button>` : ''}
     ${isSim ? `<button class="wide" data-pcmd="sim-online" data-dev="${esc(name)}" data-on="${d.online ? 0 : 1}">${d.online ? 'Simulate going offline' : 'Bring back online'}</button>` : ''}
-    ${isSim && !avb && d.present && d.tx.length ? signalHtml(name, d) : ''}
-    ${avb ? avbHtml(d) : ''}
+    ${isSim && d.present && d.tx.length ? signalHtml(name, d) : ''}
     ${d.rx.length ? `<h4>Receive channels</h4><table class="chtab"><tr><th>#</th><th>Name</th><th>Source</th></tr>${rows}</table>` : ''}
     ${d.tx.length ? `<h4>Transmit channels</h4><table class="chtab"><tr><th>#</th><th>Name</th><th>Feeds</th></tr>${subs}</table>` : ''}
     ${health}`;
@@ -573,7 +539,7 @@ function showContextMenu({ x, y, hit, world }) {
     items.push(...wireLockItems(wireKeysOfPins(pins)));
     const po = S.design.objects.find((q) => q.id === hit.id);
     items.push(...flagPinItems(pins, hit, po));
-    if (hit.side === 'tx' && netDevice(po?.device)?.driver === 'sim' && netDevice(po?.device)?.protocol !== 'avb') {
+    if (hit.side === 'tx' && netDevice(po?.device)?.driver === 'sim') {
       const nums = pins.filter((p) => p.obj === hit.id && p.side === 'tx').map((p) => p.num);
       items.push([`∿ Simulated signal${nums.length > 1 ? ` on ${nums.length} outputs` : ''}…`, () => signalDialog(po.device, nums)]);
     }
@@ -1093,18 +1059,6 @@ function routingIssues() {
       text: keys.length > 1 ? `${keys.length} wires ${r.txDevice} ➜ ${rx}: ${r.state === 'offline' ? 'device offline' : r.label}` : `${chNm(rx, 'rx', n)} on ${rx}: ${r.state === 'offline' ? 'device offline' : r.label}`,
       sub: keys.length > 1 ? `Inputs ${keys.map((k) => splitKey(k)[1]).join(', ')}` : `Fed by ${r.txChannel} on ${r.txDevice}` });
   }
-  // AVB devices following different gPTP grandmasters: their clocks don't agree, so audio between them drops.
-  const gms = new Map();
-  for (const d of S.net.devices) if (d.avb && d.online && placed.has(d.name) && d.avb.gptpGrandmaster) {
-    if (!gms.has(d.avb.gptpGrandmaster)) gms.set(d.avb.gptpGrandmaster, []);
-    gms.get(d.avb.gptpGrandmaster).push(d.name);
-  }
-  if (gms.size > 1) {
-    const groups = [...gms.entries()].sort((a, b) => b[1].length - a[1].length);
-    out.push({ id: `gptp|${groups.map(([g, ns]) => `${g}:${ns.sort().join(',')}`).join('|')}`, level: 'error', key: rkey(groups[1][1][0], 1),
-      text: `AVB devices follow ${gms.size} different gPTP grandmasters`,
-      sub: `${groups.map(([g, ns]) => `${ns.join(', ')} → ${g}`).join('; ')}. Audio between them drops: check the AVB switches and links.` });
-  }
   // wires out of sequence: the other wires between these two devices run in order (n -> m, n+1 -> m+1 ...).
   // A connection shown as a flag was set apart on purpose, so it is not reported.
   for (const list of opts.checkSeq ? pairs.values() : []) {
@@ -1371,10 +1325,8 @@ async function showSettings() {
   const ifs = S.net.interfaces || [];
   modal(`<h3>Network settings</h3>
     <label><input type="checkbox" id="set-dante" ${s.dante ? 'checked' : ''} style="display:inline;width:auto"> Discover and control Dante devices</label>
-    <label>Network interface for Dante${window.FlowPatchNative.mobile ? '' : ' and AVB'}
+    <label>Network interface for Dante
       <select id="set-iface"><option value="">All interfaces</option>${ifs.map((i) => `<option value="${esc(i.address)}" ${s.iface === i.address || s.iface === i.ifname ? 'selected' : ''}>${esc(i.ifname)} — ${esc(i.address)}</option>`).join('')}</select></label>
-    ${window.FlowPatchNative.mobile ? '' : `<label><input type="checkbox" id="set-avb" ${s.avb ? 'checked' : ''} style="display:inline;width:auto"> Discover AVB and Milan devices (read-only)</label>
-    <p class="muted">Shows AVB devices, their channels and stream connections. Needs Npcap on Windows (npcap.com) or libpcap on macOS and Linux; see the documentation.${S.net.avb ? ` <b class="${S.net.avb.running ? '' : 'bad'}">${esc(S.net.avb.running ? S.net.avb.message : `Not running: ${S.net.avb.message}`)}</b>` : ''}</p>`}
     <label><input type="checkbox" id="set-sim" ${s.simulator ? 'checked' : ''} style="display:inline;width:auto"> Add simulated demo devices</label>
     <label><input type="checkbox" id="set-ro" ${s.readOnly ? 'checked' : ''} style="display:inline;width:auto"> Read-only mode: watch the network but never change routing or names</label>
     <p class="muted">FlowPatch restarts to apply these settings. Your design is kept.</p>
@@ -1382,7 +1334,7 @@ async function showSettings() {
     <p class="muted">Saves a file with the device list, event log and the last few thousand control packets and discovery records. Send it along when something doesn't work on a real network.</p>
     <button class="wide" id="set-diag">Export diagnostics…</button>`,
   'Save & restart', () => {
-    const apply = () => window.FlowPatchNative.setSettings({ dante: $('#set-dante').checked, simulator: $('#set-sim').checked, iface: $('#set-iface').value || null, readOnly: $('#set-ro').checked, avb: $('#set-avb') ? $('#set-avb').checked : !!s.avb })
+    const apply = () => window.FlowPatchNative.setSettings({ dante: $('#set-dante').checked, simulator: $('#set-sim').checked, iface: $('#set-iface').value || null, readOnly: $('#set-ro').checked })
       .catch((err) => toast(String(err), 'error'));
     // A mobile app cannot restart itself: it closes, and the user opens it again.
     if (window.FlowPatchNative.mobile) setTimeout(() => modal('<h3>Settings saved</h3><p>FlowPatch will now close. Open it again to use the new settings.</p>', 'Close FlowPatch', apply), 0);

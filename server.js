@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const net = require('net');
 const { DanteDriver } = require('./lib/dante-driver');
-const { SimDriver, AVB_READ_ONLY } = require('./lib/sim-driver');
+const { SimDriver } = require('./lib/sim-driver');
 const { ipv4Interfaces } = require('./lib/mdns');
 
 const argv = process.argv.slice(2);
@@ -69,8 +69,6 @@ async function doRoute({ rxDevice, rxChannel, txDevice, txChannel }) {
   writable();
   if (typeof rxDevice !== 'string' || !Number.isInteger(Number(rxChannel)) || Number(rxChannel) < 1) throw new Error('Bad routing change: rxDevice and rxChannel are required');
   if (!txDevice !== !txChannel) throw new Error(`Bad routing change for ${rxDevice} rx ${rxChannel}: give both txDevice and txChannel, or neither to clear`);
-  // AVB connections are shown but not changed yet (the Node server only has the simulator's AVB devices).
-  if (allDevices().some((d) => d.protocol === 'avb' && (d.name === rxDevice || d.name === txDevice))) throw new Error(AVB_READ_ONLY);
   const drv = ownerOf(rxDevice);
   if (!drv) throw new Error(`Receiver ${rxDevice} not found on network`);
   if (txDevice && txChannel) {

@@ -296,18 +296,6 @@ body:not(.view-matrix) .center .canvas { height: calc(100% - 29px); }
 .device g.clk.lead text { fill: #4a3500; font-size: 8px; font-weight: 700; }
 .device g.clk.follow rect { fill: rgba(255,255,255,.18); }
 .device g.clk.follow text { fill: rgba(255,255,255,.85); font-size: 7.5px; font-weight: 600; }
-.clk.avb { background: #d9e6f7; color: #1f4e86; }
-html[data-theme=dark] .clk.avb { background: #24405f; color: #cfe0f5; }
-.device g.proto-avb rect { fill: #d9e6f7; stroke: none; }
-.device g.proto-avb text { fill: #1f4e86; font-size: 7px; font-weight: 700; letter-spacing: .03em; }
-.avb-note { font-size: 11.5px; margin: 6px 0; }
-.avb-sh { color: var(--muted); font-size: 11px; margin-top: 6px; }
-.avb-streams { list-style: none; margin: 2px 0 8px; padding: 0; font-size: 11.5px; }
-.avb-streams li { padding: 5px 0; border-bottom: 1px solid var(--rule); }
-.avb-streams .sn { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.avb-streams .sn .pill { max-width: 150px; }
-.avb-streams small { display: block; color: var(--muted); font-size: 10.5px; margin-top: 1px; }
-.avb-streams small b { color: var(--ink); font-weight: 500; }
 button.conn.clock { cursor: pointer; border: 0; font: inherit; }
 .conn.clock.ok { background: rgba(242,193,78,.25); color: #fff; }
 .conn.clock.warn { background: rgba(201,138,16,.35); color: #fff; }

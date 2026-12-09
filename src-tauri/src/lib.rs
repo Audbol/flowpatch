@@ -1,8 +1,6 @@
 // FlowPatch: Rust backend (Dante discovery/control + simulator) behind the canvas UI.
 // Builds for Windows, macOS, Linux (incl. Raspberry Pi) and Android.
 
-mod avb;
-mod avdecc;
 mod dante;
 mod dante_clock;
 mod dante_meters;
@@ -39,12 +37,11 @@ fn load_settings(app: &AppHandle) -> Settings {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    // Command-line overrides: --sim, --no-dante, --avb, --read-only, --iface=<ip|name>
+    // Command-line overrides: --sim, --no-dante, --read-only, --iface=<ip|name>
     for a in std::env::args().skip(1) {
         match a.as_str() {
             "--sim" => s.simulator = true,
             "--no-dante" => s.dante = false,
-            "--avb" => s.avb = true,
             "--read-only" => s.read_only = true,
             _ => if let Some(v) = a.strip_prefix("--iface=") { s.iface = Some(v.to_string()); },
         }

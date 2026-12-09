@@ -31,15 +31,6 @@ jobs:
       - run: node --test test/protocol.test.js test/flags.test.mjs test/state.test.mjs
       - run: cargo test --release
         working-directory: src-tauri
-      # AVB over real libpcap: the controller and two test devices talk on the loopback interface.
-      # Raw network access needs root, so the test binary runs with sudo. Not yet required to pass.
-      - name: AVB over libpcap (loopback)
-        continue-on-error: true
-        working-directory: src-tauri
-        run: |
-          sudo apt-get install -y libpcap0.8
-          BIN=$(cargo test --release --lib --no-run --message-format=json | jq -r 'select(.profile.test == true and .executable != null) | .executable' | head -1)
-          sudo "$BIN" avb::tests::pcap_loopback --ignored --exact --nocapture
       # The single-file browser demo (simulated devices only), attached to the release with the installers.
       - name: Browser demo
         run: |

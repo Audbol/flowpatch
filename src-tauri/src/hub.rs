@@ -24,14 +24,11 @@ pub struct Settings {
     /// Never send routing or naming commands; discovery and monitoring only.
     #[serde(default)]
     pub read_only: bool,
-    /// Discover AVB (IEEE 1722.1 / Milan) devices, read-only. Needs Npcap (Windows) or libpcap.
-    #[serde(default)]
-    pub avb: bool,
 }
 fn yes() -> bool { true }
 impl Default for Settings {
     // A fresh install starts read-only: watch the network first, then allow changes in Network settings.
-    fn default() -> Self { Self { dante: true, simulator: false, iface: None, read_only: true, avb: false } }
+    fn default() -> Self { Self { dante: true, simulator: false, iface: None, read_only: true } }
 }
 
 const READ_ONLY: &str = "Read-only mode is on: FlowPatch will not change the network. Turn it off in Network settings.";
@@ -42,7 +39,6 @@ pub struct Hub {
     log: Log,
     pub diag: Arc<Diag>,
     read_only: bool,
-    avb: Option<AvbStatus>,
 }
 
 impl Hub {
@@ -66,17 +62,10 @@ impl Hub {
                 Err(e) => log("error", format!("Could not start Dante discovery: {e}")),
             }
         }
-        let mut avb = None;
-        if settings.avb {
-            match crate::avb::AvbDriver::start(settings.iface.clone(), notify.clone(), log.clone(), diag.clone()) {
-                Ok((d, on)) => { drivers.push(Arc::new(d)); avb = Some(AvbStatus { running: true, message: format!("Listening on {on}") }); }
-                Err(e) => { log("error", format!("Could not start AVB discovery: {e}")); avb = Some(AvbStatus { running: false, message: e }); }
-            }
-        }
-        if drivers.is_empty() { log("warn", "No drivers enabled - open Network settings to enable Dante, AVB or the simulator".into()); }
+        if drivers.is_empty() { log("warn", "No drivers enabled - open Network settings to enable Dante or the simulator".into()); }
         if settings.read_only { log("warn", "Read-only mode: routing and naming commands are disabled".into()); }
 
-        let hub = Arc::new(Hub { drivers, logs: Arc::new(Mutex::new(VecDeque::new())), log: log.clone(), diag, read_only: settings.read_only, avb });
+        let hub = Arc::new(Hub { drivers, logs: Arc::new(Mutex::new(VecDeque::new())), log: log.clone(), diag, read_only: settings.read_only });
 
         // Simulated receivers can subscribe to real devices: let the simulator see non-sim drivers.
         if let Some(sim) = sim_handle {
@@ -117,7 +106,6 @@ impl Hub {
             read_only: self.read_only,
             clock_leaders: self.drivers.iter().flat_map(|d| d.clock_leaders()).collect(),
             clock_listening: self.drivers.iter().any(|d| d.clock_listening()),
-            avb: self.avb.clone(),
             t: now_ms(),
         }
     }
@@ -130,16 +118,8 @@ impl Hub {
 
     fn writable(&self) -> Result<(), String> { if self.read_only { Err(READ_ONLY.into()) } else { Ok(()) } }
 
-    /// Names of AVB devices (real and simulated): FlowPatch shows their connections but does not change them yet.
-    fn avb_names(&self) -> std::collections::HashSet<String> {
-        self.drivers.iter().flat_map(|d| d.devices()).filter(|d| d.protocol == "avb").map(|d| d.name).collect()
-    }
-
-    pub fn route(&self, c: &RouteChange) -> Result<(), String> { self.route_with(c, &self.avb_names()) }
-
-    fn route_with(&self, c: &RouteChange, avb: &std::collections::HashSet<String>) -> Result<(), String> {
+    pub fn route(&self, c: &RouteChange) -> Result<(), String> {
         self.writable()?;
-        if avb.contains(&c.rx_device) || c.tx_device.as_ref().map_or(false, |t| avb.contains(t)) { return Err(crate::avb::READ_ONLY.into()); }
         let d = self.owner(&c.rx_device)?;
         match (&c.tx_device, &c.tx_channel) {
             (Some(td), Some(tc)) => {
@@ -155,8 +135,7 @@ impl Hub {
     }
 
     pub fn apply(&self, changes: Vec<RouteChange>) -> Vec<RouteResult> {
-        let avb = self.avb_names();
-        let results: Vec<RouteResult> = changes.into_iter().map(|c| match self.route_with(&c, &avb) {
+        let results: Vec<RouteResult> = changes.into_iter().map(|c| match self.route(&c) {
             Ok(()) => RouteResult { change: c, ok: true, error: None },
             Err(e) => { (self.log)("error", e.clone()); RouteResult { change: c, ok: false, error: Some(e) } }
         }).collect();

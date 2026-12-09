@@ -176,25 +176,6 @@ await t('design files: values of the wrong kind are dropped or replaced', () => 
   assert.deepStrictEqual(d.snapshots[0].routes, { [amp(1)]: null });
 });
 
-await t('AVB devices: changes touching them are not sent, Send skips them, and the cache remembers them', async () => {
-  reset('live');
-  const toasts = []; st.on('toast', (x) => toasts.push(x));
-  S.net.devices.push({ name: 'AVB-AMP', protocol: 'avb', online: true, tx: [], rx: [ch(1, 'A')].map((c) => ({ ...c, txDevice: null, txChannel: null, status: 0 })) });
-  await st.applyRoutes([{ rxDevice: 'AVB-AMP', rxChannel: 1, txDevice: 'MIC', txChannel: 'Vox' }, { rxDevice: 'AMP', rxChannel: 1, txDevice: 'MIC', txChannel: 'Vox' }]);
-  assert.deepStrictEqual(sent.map((c) => c.rxDevice), ['AMP'], 'only the Dante change goes out');
-  assert.ok(toasts.some((x) => /AVB/.test(x.msg) && x.level === 'error'));
-  assert.ok(!(st.rkey('AVB-AMP', 1) in S.design.routes));
-  S.mode = 'offline';
-  S.design.objects.push({ id: 'v', type: 'device', device: 'AVB-AMP', x: 0, y: 300 });
-  S.design.routes[st.rkey('AVB-AMP', 1)] = { txDevice: 'MIC', txChannel: 'Gtr' };
-  assert.ok(st.computeDiff().every((c) => c.rxDevice !== 'AVB-AMP'), 'Send leaves AVB devices alone');
-  st.loadDesign({ format: 'flowpatch-design', pages: [], routes: {}, cache: { 'AVB-AMP': { model: 'M', ip: '', protocol: 'avb', tx: [], rx: [] }, X: { model: 'D', ip: '', protocol: 'dante', tx: [], rx: [] } } });
-  assert.strictEqual(S.design.cache['AVB-AMP'].protocol, 'avb');
-  assert.ok(!('protocol' in S.design.cache.X));
-  S.net.devices = S.net.devices.filter((d) => d.name !== 'AVB-AMP');
-  assert.ok(st.isAvb('AVB-AMP'), 'an offline AVB device is still known as one, from the cache');
-});
-
 await t('split devices: each half is found on its own page, and design files keep only valid halves', () => {
   reset('offline');
   const page0 = S.design.objects;

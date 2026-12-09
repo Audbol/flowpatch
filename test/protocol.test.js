@@ -186,33 +186,6 @@ t('simulated signal: outputs play it and wired inputs follow', () => {
   assert.throws(() => sim.setSignal('STAGEBOX-A', null, 'device', 0));
 });
 
-t('simulated AVB devices: streams and talkers, read-only, no Dante clock or meters', () => {
-  const { SimDriver } = require('../lib/sim-driver');
-  const sim = new SimDriver();
-  const dev = (n) => sim.devices().find((d) => d.name === n);
-  const con = dev('AVB-CONSOLE');
-  assert.strictEqual(con.protocol, 'avb');
-  assert.deepStrictEqual([con.rx[0].txDevice, con.rx[0].txChannel, con.rx[0].status, con.rx[0].statusInfo.state], ['AVB-STAGEBOX', 'Mic 1', 101, 'ok']);
-  assert.deepStrictEqual(con.avb.inputs.map((s) => [s.name, s.talker, s.talkerStream, s.firstCh, s.lastCh, s.state]),
-    [['Stage 1-8', 'AVB-STAGEBOX', 'Mic 1-8', 1, 8, 'ok'], ['Stage 9-16', 'AVB-STAGEBOX', 'Mic 9-16', 9, 16, 'ok']]);
-  assert.strictEqual(con.avb.outputs[0].listeners, 2, 'mains and aux feed the stagebox monitors and the amplifier');
-  assert.strictEqual(dev('AVB-STAGEBOX').avb.outputs[0].listeners, 1);
-  assert.deepStrictEqual(dev('AVB-AMP').rx.map((c) => c.txChannel), ['Main L', 'Main R', 'Aux 1', 'Aux 2']);
-  assert.deepStrictEqual(con.clock, []);
-  assert.ok(!('AVB-CONSOLE' in sim.meters()), 'AVB devices report no levels');
-  assert.ok(sim.clockLeaders().every((l) => !l.device.startsWith('AVB-')), 'not part of the Dante clock election');
-  assert.rejects(sim.subscribe('AVB-AMP', 1, 'AVB-CONSOLE', 'Aux 3'), /read-only/);
-  assert.rejects(sim.subscribe('AMP-RACK-1', 3, 'AVB-CONSOLE', 'Aux 3'), /read-only/);
-  assert.rejects(sim.unsubscribe('AVB-AMP', 1), /read-only/);
-  assert.rejects(sim.renameDevice('AVB-AMP', 'X'), /AVB/);
-  assert.throws(() => sim.setSignal('AVB-STAGEBOX', null, 'tone', -12), /AVB/);
-  sim.setOnline('AVB-STAGEBOX', false); sim._reresolve();
-  const c2 = dev('AVB-CONSOLE');
-  assert.deepStrictEqual([c2.rx[0].status, c2.rx[0].statusInfo.state], [102, 'warn'], 'talker gone: the wire stays, marked');
-  assert.strictEqual(c2.avb.inputs[0].status, 'Talker not found on the network');
-  assert.strictEqual(dev('AVB-CONSOLE').avb.outputs[0].listeners, 1, 'the offline stagebox no longer listens');
-});
-
 t('device settings packets match the netaudio layouts (and the Rust builders)', () => {
   const DS = require('../lib/dante-settings');
   const hex = (b) => b.toString('hex');
