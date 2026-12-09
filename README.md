@@ -260,7 +260,7 @@ server.js               Node HTTP + SSE server (browser version and headless Ras
 lib/                    Node backend: mdns.js, dante-protocol.js, dante-driver.js, dante-settings.js, sim-driver.js, …
 test/                   Node tests (protocol packets, flags, design model)
 tools/build-standalone.js   builds the single-file browser demo
-.github/workflows/      on each version tag: builds installers for every platform and publishes the demo site
+.github/workflows/      on each version tag: builds installers into a private draft release; publishing it updates the demo site
 ```
 
 ## Help test the beta

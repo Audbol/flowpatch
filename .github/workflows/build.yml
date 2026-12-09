@@ -1,7 +1,9 @@
 name: Build
 
-# Builds installers for every platform. Pushing a tag like v0.4.0 also attaches them to a
-# GitHub Release; "Run workflow" on the Actions tab builds without releasing.
+# Builds installers for every platform. Pushing a tag like v0.4.0 also attaches them to a draft
+# GitHub Release, which only the repository's collaborators can see: nothing is public until the
+# draft is published on the Releases page (that also updates the online demo, see pages.yml).
+# "Run workflow" on the Actions tab builds without releasing.
 on:
   push:
     tags: ["v*"]
@@ -154,10 +156,11 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-  # Publishes whatever built: a platform whose build failed, or that never got a build machine, is left
-  # out instead of holding back the whole release. "Re-run failed jobs" later builds it and runs this job
-  # again, which adds it to the same release (uploads replace files of the same name).
-  # Nothing is published if the tests fail or the run is cancelled.
+  # Attaches whatever built to a draft release (private until someone publishes it): a platform whose
+  # build failed, or that never got a build machine, is left out instead of holding back the whole
+  # release. "Re-run failed jobs" later builds it and runs this job again, which adds it to the same
+  # release (uploads replace files of the same name). Nothing is released if the tests fail or the
+  # run is cancelled.
   release:
     if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.test.result == 'success' }}
     needs: [test, desktop, android]
@@ -174,8 +177,10 @@ jobs:
           ls -la dist
           if [ -z "$(ls -A dist 2>/dev/null)" ]; then echo "::error::No platform built, so there is nothing to release"; exit 1; fi
           if [ "$DESKTOP" != success ] || [ "$ANDROID" != success ]; then
-            echo "::warning::Some platforms did not build (desktop: $DESKTOP, android: $ANDROID). Publishing the ones that did; use Re-run failed jobs to add the rest."
+            echo "::warning::Some platforms did not build (desktop: $DESKTOP, android: $ANDROID). Attaching the ones that did; use Re-run failed jobs to add the rest."
           fi
+          # A draft, so the build stays private until it is published by hand. If the release already
+          # exists (a draft, or one published since), the installers are added to it.
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "FlowPatch ${GITHUB_REF_NAME#v}" --notes "Installers for Windows, macOS, Linux, Raspberry Pi and Android, and a browser demo. See the README for which file to download."
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --prerelease --title "FlowPatch ${GITHUB_REF_NAME#v}" --notes "Installers for Windows, macOS, Linux, Raspberry Pi and Android, and a browser demo. See the README for which file to download."
           gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber

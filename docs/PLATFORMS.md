@@ -1,7 +1,7 @@
 # Installing FlowPatch on each platform
 
 Installers for every platform are attached to each release on GitHub (Releases page).
-They are built automatically by `.github/workflows/build.yml`, and `.github/workflows/pages.yml` publishes the browser demo at https://audbol.github.io/flowpatch/.
+They are built automatically by `.github/workflows/build.yml` into a draft release, which stays private until it is published. Publishing it runs `.github/workflows/pages.yml`, which updates the browser demo at https://audbol.github.io/flowpatch/.
 If one platform's build fails or GitHub has no build machine for it (this happens with macOS), the release is published without it;
 re-running the failed job on the Actions tab later adds it to the same release.
 

@@ -1,10 +1,11 @@
 name: Demo site
 
 # Publishes the browser demo (simulated devices only) to GitHub Pages at https://audbol.github.io/flowpatch/.
-# It runs on each version tag, so the site matches the latest release, and from "Run workflow" on the Actions tab.
+# It runs when a release is published (builds start as private drafts, see build.yml), so the site matches
+# the latest public release, and from "Run workflow" on the Actions tab.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
