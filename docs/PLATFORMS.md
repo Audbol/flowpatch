@@ -49,6 +49,7 @@ sudo ufw allow from 192.168.1.0/24 to any port 5353,319,320 proto udp
 Raspberry Pi notes:
 - Use the **64-bit** Raspberry Pi OS (Bookworm or newer). 32-bit is not built.
 - Use the Pi's **wired Ethernet** port for Dante, not Wi-Fi.
+- On a Pi, FlowPatch turns off WebKit's DMA-BUF renderer, which garbles the window on the Pi's GPU. If the window still shows smeared lines, start it from a terminal with `WEBKIT_DISABLE_COMPOSITING_MODE=1 flowpatch` and tell us whether that fixes it.
 - On the official 7" touchscreen, the device list and Properties open from the ☰ and ⓘ buttons. Drag with one finger to pan and pinch to zoom.
 
 ## Raspberry Pi headless (control it from any browser)

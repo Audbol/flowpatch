@@ -198,8 +198,31 @@ fn save_file(app: &AppHandle, title: &str, label: &str, ext: &str, file_name: &s
     }
 }
 
+/// The Raspberry Pi's GPU garbles WebKitGTK's DMA-BUF renderer (the window fills with smeared lines),
+/// so on a Pi the web view passes its frames through shared memory instead. Setting
+/// WEBKIT_DISABLE_DMABUF_RENDERER yourself (0 keeps DMA-BUF on) overrides this.
+/// Runs before Tauri starts any threads or the web view.
+fn webview_workarounds() {
+    const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if !cfg!(target_os = "linux") || std::env::var_os(VAR).is_some() {
+        return;
+    }
+    let model = std::fs::read_to_string("/proc/device-tree/model")
+        .or_else(|_| std::fs::read_to_string("/sys/firmware/devicetree/base/model"))
+        .unwrap_or_default();
+    if is_raspberry_pi(&model) {
+        std::env::set_var(VAR, "1");
+    }
+}
+
+/// `model` is the device tree's model string, e.g. "Raspberry Pi 5 Model B Rev 1.0".
+fn is_raspberry_pi(model: &str) -> bool {
+    model.contains("Raspberry Pi")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    webview_workarounds();
     tauri::Builder::default()
         .setup(|app| {
             let settings = load_settings(app.handle());
@@ -228,4 +251,19 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![get_state, get_log, route, apply, refresh, sim_online, sim_signal, device_setting, device_action, get_settings, set_settings, save_design, open_design, rename_device, rename_channel, clock_preferred, meters, meter_stream, export_diagnostics, save_text, platform])
         .run(tauri::generate_context!())
         .expect("error while running FlowPatch");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_raspberry_pi;
+
+    #[test]
+    fn recognises_raspberry_pi_models() {
+        // device-tree strings end with a NUL
+        assert!(is_raspberry_pi("Raspberry Pi 5 Model B Rev 1.0\0"));
+        assert!(is_raspberry_pi("Raspberry Pi 4 Model B Rev 1.4"));
+        assert!(is_raspberry_pi("Raspberry Pi Compute Module 4 Rev 1.1"));
+        assert!(!is_raspberry_pi(""));
+        assert!(!is_raspberry_pi("Radxa ROCK 5B"));
+    }
 }
